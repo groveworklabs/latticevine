@@ -1,0 +1,47 @@
+name: Bug Report
+description: >-
+  Report a bug in Latticevine
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear and concise description of what happened.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - "devops: CI, tooling, packaging and releases"
+        - "workflow: The LangGraph graph, its checkpoints, the driver and resume"
+        - "verifier: The Rust verifier: ledger, workspace inventory, checks, status and handoff"
+        - "approval: The review stub, the bundled preview tool and the Briarhedge adapter"
+        - "agent-loop: The planner, the local model adapter, the failed-check setting and the attempt record"
+        - "contract: The pinned parcel-desk tag, its application export and the shared messages"
+        - "harness: Crash points, the restart matrix and the reuse comparison"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Version or commit, and anything about your environment that may matter.

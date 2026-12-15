@@ -372,7 +372,7 @@ The decision gives three stores, each the authority for one fact, joined only by
   - **A stop reason for a run that stops for a human.** Twinseed's agreed stop reasons are `finished`, `tool_budget_exhausted`, `timed_out` and `infrastructure_failure`, and none fits a run that guarantee 2 or a pending review stops. Latticevine needs one to emit an honest attempt record.
   - **Publishing to PyPI.**
 
-  The stop reason is Twinseed's to add to `attempt_record/v1`, and running the gateway's checker command on the host is Briarhedge's to adopt. Until Twinseed adds a stop reason, a run that stops for a human emits no attempt record rather than a wrong one.
+  The stop reason is Twinseed's to add to `attempt_record/v1`, and running the gateway's checker command on the host is Briarhedge's to adopt.
 - **PostgreSQL in a container is required for the release workflow.** Mitigation: the first demo uses `SqliteSaver` and needs no container. Compose runs on free engines, and DBOS's CI runs PostgreSQL the same way, as a service container.
 - **Release wheels need cross-builds** for four targets. Mitigation: `maturin-action` builds them on GitHub's free runners.
 - **No Windows support.**

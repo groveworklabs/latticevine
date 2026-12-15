@@ -1,0 +1,520 @@
+[project]
+name = "Latticevine"
+tagline = "Durable coding-agent workflows with verified handoffs: a LangGraph workflow that survives a killed worker, beside a Rust verifier that tells a claim from current evidence."
+license = "MIT"
+required_approvals = 0
+
+[milestone]
+description = "General availability of Latticevine: a v1.0.0 release, after Briarhedge's and before Twinseed's, whose restart matrix interrupts every durable commit across at least 200 seeded scripted sessions on the bundled preview tool and review stub with one preview per approved operation, zero previews after denial, zero false completions, no lost source edits and identical repeated handoffs; whose scoped reuse is compared with full verification over 100 seeded mutations and disabled if it misses a failing change; whose release candidate passes Twinseed's six cases against the real adapters; and whose clean install, from the published wheels, replays the approval, the crash and the recovery with the bundled tool. Estimated at 19 to 23 weeks of work at 8 to 10 hours a week; the calendar time of v0.4.0 depends on Briarhedge reaching build-guide stage 3."
+
+[[areas]]
+name = "devops"
+description = "CI, tooling, packaging and releases"
+
+[[areas]]
+name = "workflow"
+description = "The LangGraph graph, its checkpoints, the driver and resume"
+
+[[areas]]
+name = "verifier"
+description = "The Rust verifier: ledger, workspace inventory, checks, status and handoff"
+
+[[areas]]
+name = "approval"
+description = "The review stub, the bundled preview tool and the Briarhedge adapter"
+
+[[areas]]
+name = "agent-loop"
+description = "The planner, the local model adapter, the failed-check setting and the attempt record"
+
+[[areas]]
+name = "contract"
+description = "The pinned parcel-desk tag, its application export and the shared messages"
+
+[[areas]]
+name = "harness"
+description = "Crash points, the restart matrix and the reuse comparison"
+
+[[phases]]
+version = "v0.1.0"
+name = "A fresh session finds the interrupted check"
+goal = "A harness developer stops session A midway through its API check on the pinned Parcel Desk nickname plan, and a fresh process with no chat history finds the unfinished API step, sees the check as interrupted and leaves the edited files alone (estimate: 6 to 7 weeks)."
+areas = ["devops", "workflow", "verifier", "contract", "harness"]
+exit_criteria = [
+  "Session B, started as a fresh process with the handoff as its only session input, names the API step as the first eligible action and reports the API check as interrupted, not passed or failed.",
+  "A progress note that says the tests pass does not mark a step verified while its latest complete report for the current inputs fails.",
+  "Resuming leaves every file of the checkout, including uncommitted edits and the .git directory, byte for byte unchanged.",
+  "Asking for status or the handoff writes no ledger event, and repeated requests on the same ledger and workspace give identical output.",
+  "The expected ledger state and handoff for six interruption points in the nickname plan are written down and each is reproduced by a test.",
+  "CI passes on the pinned parcel-desk tag on Python 3.12 and 3.15, Linux and macOS.",
+]
+
+[[phases.issues]]
+key = "scaffold"
+title = "Scaffold the repository, dev environment and CI"
+areas = ["devops"]
+scope = "Lay out the uv workspace with the latticevine package and the maturin-built verifier, add the task runner, CI and its hardening, so that every later sub-issue lands on working tooling."
+
+[phases.issues.gates]
+layout = "The repository is one uv workspace: the root project is the pure-Python latticevine package (uv_build, src/latticevine) and the member verifier/ is the Rust package latticevine-verifier (edition 2024, toolchain pinned in rust-toolchain.toml) built into a wheel with maturin bin bindings; `uv run latticevine --version` prints both packages' versions, and latticevine finds the verifier in its own environment's scripts directory and refuses a different version."
+dev_environment = "One documented command, `make setup` (uv sync with the Rust sources in the workspace cache keys), prepares a local environment, and the Makefile has lint, format, test and build targets covering both languages; build runs `uv build` for both packages."
+ci = "GitHub Actions on every pull request and on main runs `ruff format --check`, `ruff check`, `mypy --strict` and pytest in strict mode with a per-test timeout on Python 3.12 and 3.15, plus `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`, on Linux and macOS, and `uv build` of both packages."
+dependency_audit = "`pip-audit` audits the locked Python dependencies and `cargo deny check` audits the Rust dependencies' advisories, licenses and sources in CI; Dependabot covers uv, cargo and GitHub Actions."
+code_scanning = "The shipped CodeQL workflow analyses Python and Rust, both of which CodeQL supports."
+generated_code = "The JSON Schemas of the verifier's messages are generated from its Rust types with schemars and committed; CI regenerates them and fails if they differ. `uv lock --check` and `cargo` with `--locked` keep both lock files in step with their manifests."
+workflow_hardening = "Every workflow sets least-privilege permissions, pins each action to a commit SHA and cancels superseded runs with a concurrency group."
+required_checks = "The new CI checks are added to the required status checks of the Protect main ruleset."
+agent_docs = "AGENTS.md and CONTRIBUTING.md name the real commands: make setup, make lint, make test, make build and the regeneration of the verifier's schemas."
+secrets = "`.env.example` lists the settings (the checkpoint database URL, the ledger directory, the parcel-desk clone path), and no secret is committed."
+
+[[phases.issues]]
+key = "pin-parcel-desk"
+title = "Pin parcel-desk and prepare the agent's checkout"
+areas = ["contract", "workflow"]
+scope = "Record the pinned parcel-desk tag and its commit, run its schema test in CI, and give the driver the command that exports app/ at the tag into a new Git repository with the export as its base commit."
+acceptance = [
+  "The pinned tag and its commit SHA are recorded in one file, and CI fails if the clone's tag does not resolve to that commit.",
+  "CI runs `python -m pytest <pinned>/contract/tests` against the pinned copy.",
+  "The checkout command exports app/ at the tag, initialises a Git repository and commits the export; a test shows the checkout holds no contract or fixture file.",
+  "The nickname fixture's three checks run from outside the checkout against it, and each writes one JUnit report with one test case.",
+]
+
+[[phases.issues]]
+key = "plan-format"
+title = "Accept a plan into the verifier"
+areas = ["verifier"]
+scope = "Define the versioned plan format (stable step IDs, prerequisites, acceptance checks, named commands) and the verifier command that accepts a plan, orders its steps and records it."
+acceptance = [
+  "A plan with a cycle or an unknown prerequisite is refused, and the error names the steps involved.",
+  "Steps are ordered deterministically with petgraph's topological sort; the same plan always gives the same order and plan digest.",
+  "The nickname plan (store, return, show on the receipt) is written in the format and accepted.",
+  "The plan format and the command's reply have JSON Schemas generated from their Rust types.",
+]
+
+[[phases.issues]]
+key = "workspace-inventory"
+title = "Inventory the checkout without writing to it"
+areas = ["verifier"]
+scope = "Compute the workspace digest and per-file manifest over the eligible inputs, and the binary-safe patch against the base commit, using Git on a private index with pinned configuration."
+acceptance = [
+  "Eligible inputs are tracked files and untracked files no in-tree .gitignore excludes, less the configured exclusion list; a file excluded only by .git/info/exclude is still counted.",
+  "Every Git call uses a private copy of the index, no system or global configuration, and core.fsmonitor off; diffs use --binary --full-index --no-renames --no-ext-diff --no-textconv.",
+  "A deleted tracked file, a mode change and a binary change each change the workspace digest and the patch digest.",
+  "A test shows .git/ is byte-identical after every inventory and patch command.",
+]
+
+[[phases.issues]]
+key = "evidence-ledger"
+title = "Record evidence in an append-only ledger"
+areas = ["verifier"]
+scope = "Create the SQLite ledger outside the checkout: its event table, the single commit function, idempotent writes keyed by request ID, and the per-checkout lock."
+acceptance = [
+  "The ledger uses rusqlite with the bundled SQLite, WAL mode, synchronous=FULL and fullfsync on macOS; triggers refuse UPDATE and DELETE on events.",
+  "Each write command takes a request ID; repeating it returns the recorded result and appends nothing, shown by a test.",
+  "Every write goes through one commit function, so later crash points can wrap it.",
+  "Read-only commands open the ledger without writing an event, and the ledger for a checkout is found from its real path or named explicitly.",
+]
+
+[[phases.issues]]
+key = "run-check"
+title = "Run a named check and record its attempt"
+areas = ["verifier"]
+scope = "Run a check from the named command registry in a new attempt directory with only its declared environment, read its JUnit report, and record start and finish events with the full verification key before and after."
+acceptance = [
+  "The verification key covers the plan, step, command name and version, toolchain fingerprint including the Git version, lockfile, pinned parcel-desk tag and commit, verifier configuration, declared environment and workspace digest, and each ingredient's digest is recorded.",
+  "A change to any key ingredient during the run discards the result; a passing check leaves the workspace digest unchanged (checks run with PYTHONDONTWRITEBYTECODE=1 and -p no:cacheprovider).",
+  "A missing report, a report naming other cases than required, or zero executed cases is recorded as inconclusive, never as a pass.",
+  "The check's process group holds the per-checkout lock; a start without a finish and without the lock reads as interrupted, and with the lock as running.",
+]
+
+[[phases.issues]]
+key = "status-handoff"
+title = "Report status and render the handoff"
+areas = ["verifier"]
+scope = "Give the read-only status command and the Markdown handoff: each step's eligibility, why evidence is stale, the earliest eligible step and the current edits, within 6 KiB."
+acceptance = [
+  "Status names the changed key ingredient and the changed files for each stale step, from the recorded digests and per-file manifests.",
+  "A note saved by an agent appears as a claim, apart from verified results, and never changes a step's state.",
+  "The handoff shows the goal, last reliable result, current edits, blocker and next check, stays within 6 KiB, and keeps warnings and a link to the full inventory when it would overflow.",
+  "Status and handoff write no ledger event and give identical output when repeated, shown by a test.",
+]
+
+[[phases.issues]]
+key = "minimal-loop"
+title = "Drive the nickname plan through a minimal LangGraph loop"
+areas = ["workflow"]
+scope = "Build the first graph: accept the plan before the first invoke, then select, execute and verify each step with a scripted planner and the local SQLite checkpointer, calling the verifier only through its JSON interface."
+acceptance = [
+  "Every run uses durability=\"sync\" and a SqliteSaver; graph state is a TypedDict of plain JSON values holding references, never verdicts.",
+  "The plan is accepted in the ledger before the first invoke, keyed by the thread ID.",
+  "An edit is applied only when the workspace digest equals the request's expected starting digest; otherwise the step routes to review.",
+  "Every verifier write carries a request ID checkpointed before the call.",
+]
+
+[[phases.issues]]
+key = "interruption-demo"
+title = "Interrupt session A and resume as session B"
+areas = ["harness", "workflow"]
+scope = "Add crash points at the ledger's commit function and the checkpointer's writes, and script the brief's first demo: session A passes the storage check, edits the API and is stopped midway through its API test run; session B resumes from the handoff alone."
+acceptance = [
+  "A crash point named in an environment variable ends the process group abruptly before or after a chosen commit.",
+  "Session B finds the unfinished API change, reports the interrupted check and leaves the edited files alone.",
+  "Session B reruns the storage check when the workspace changed since it passed.",
+  "The six interruption points' expected ledger states and handoffs are documented, and each is a test.",
+]
+
+[[phases]]
+version = "v0.2.0"
+name = "Durable review and one preview per approval"
+goal = "A reviewer approves the exact receipt patch through the bundled review stub while the worker is restarted, and the resumed thread writes one preview even though the response to the first write is lost (estimate: 4 weeks)."
+areas = ["devops", "workflow", "approval", "harness"]
+exit_criteria = [
+  "A worker restarted at the review interrupt resumes the same thread from PostgreSQL and refuses a decision for an obsolete patch.",
+  "After the runner is killed just after the preview tool commits, the next run recovers the original preview ID, and the listing shows one preview for two delivery attempts.",
+  "Altering the migration while a second review is pending expires the earlier proposal, marks the storage evidence stale and blocks the dependent steps, while the earlier reports stay readable with their original digests.",
+  "A rejected operation writes no preview, and repeating it after the rejection writes none.",
+  "A thread paused under a graph version outside the declared resumable set is refused with the version that wrote it.",
+]
+
+[[phases.issues]]
+key = "postgres-checkpoints"
+title = "Checkpoint threads to PostgreSQL"
+areas = ["workflow", "devops"]
+scope = "Move the release workflow to LangGraph's PostgresSaver on PostgreSQL 18 with a Compose profile, keeping the SqliteSaver for the first scripted demo."
+acceptance = [
+  "The Compose profile runs postgres:18 with its named volume mounted at /var/lib/postgresql, and data survives recreating the container.",
+  "PostgresSaver is set up once, with autocommit=True and row_factory=dict_row, and any PostgreSQL 18 connection URL is accepted.",
+  "The checkpointer's serializer is restricted in code to Latticevine's own types.",
+  "CI runs PostgreSQL as a service container, and the README documents a free container engine (Colima or Podman) for macOS.",
+]
+
+[[phases.issues]]
+key = "bounded-repairs"
+title = "Route failed checks through bounded repairs"
+areas = ["workflow"]
+scope = "Add the conditional routing: a failed assertion returns to execution at most twice, and exhausted repairs, changed inputs and ambiguous outcomes go to review."
+acceptance = [
+  "A third consecutive failure of the same check routes to review, not to execution.",
+  "Any status other than a pass returns to the graph's own verification and retry limits.",
+  "Retry counters live in graph state and survive a restart.",
+]
+
+[[phases.issues]]
+key = "graph-version"
+title = "Refuse to resume a thread under an incompatible graph"
+areas = ["workflow"]
+scope = "Stamp the graph version into every checkpoint's metadata, declare the versions the graph can resume from, and make one public resume function the only way to resume a thread."
+acceptance = [
+  "Every checkpoint's metadata carries the graph version that wrote it, and the thread's starting version is in its state.",
+  "The command line, scripts and the Twinseed adapter all resume through one function, which refuses a version outside the declared set and names it.",
+  "CI keeps a database of threads paused at every interrupt by the previous release and resumes each one.",
+]
+
+[[phases.issues]]
+key = "review-interrupt"
+title = "Pause for review on a persisted proposal"
+areas = ["workflow", "approval"]
+scope = "Mint each operation ID as a random UUID in its own node, persist the proposal in its own node, interrupt for review, and record the review stub's decisions in the preview store."
+acceptance = [
+  "The operation ID is a random UUID minted in a node of its own and checkpointed before any side effect; the agent's request never carries it.",
+  "The interrupted node writes nothing, and its response_schema is a Pydantic model that refuses a malformed resume value.",
+  "The review stub records operation ID, patch digest, approve or reject, reviewer and time.",
+  "The resume value is treated only as notice; the outcome is taken from the preview tool.",
+]
+
+[[phases.issues]]
+key = "preview-tool"
+title = "Write the bundled preview once per approved operation"
+areas = ["approval"]
+scope = "Build the bundled preview tool's publish_preview and its read-only listing on its own SQLite store, following Briarhedge's dispatch rule."
+acceptance = [
+  "publish_preview refuses without an approval for the operation ID and patch digest, and once a rejection exists.",
+  "It asks the verifier's status again and refuses, expiring the proposal, unless the patch digest is unchanged and the answer is a current pass.",
+  "In one transaction it stores the patch copy, patch digest, request digest and preview ID under a unique operation ID; a retry with the same request digest returns the stored preview ID, and another digest is refused.",
+  "The listing publishes operation ID, preview ID and patch digest from the stored rows.",
+]
+
+[[phases.issues]]
+key = "review-demos"
+title = "Demonstrate the lost response and the stale review"
+areas = ["harness", "approval"]
+scope = "Add crash points at the preview store's commit and script the brief's second and third demos: restart at the review interrupt, kill the runner after the preview commits, and alter the migration during a second review."
+acceptance = [
+  "The lost-response demo shows two delivery attempts, one operation ID and one preview.",
+  "The stale-review demo shows the earlier proposal expired, the storage evidence stale and the dependent steps blocked until verified again.",
+  "Both demos run in CI.",
+]
+
+[[phases]]
+version = "v0.3.0"
+name = "The trio's seams"
+goal = "Briarhedge can ask Latticevine's status command about the current patch, and Twinseed can drive the agent loop with a local model and either failed-check setting and read its attempt record, each against doubles (estimate: 4 to 5 weeks)."
+areas = ["verifier", "agent-loop", "approval", "contract"]
+exit_criteria = [
+  "For a ledger state matching each checker_response/v1 example in the pinned parcel-desk tag, the status command gives that verdict and validates against the schema, without starting a check.",
+  "Two runs of the status command on unchanged files give the same evidence digest, even after the check is rerun.",
+  "A scripted driver runs the nickname task through the agent loop with a local model command, once with each failed-check setting, and each run emits an attempt record that validates against the pinned attempt_record/v1.",
+  "The Briarhedge adapter passes its tests against a gateway double for approval, rejection, expiry and a changed patch.",
+]
+
+[[phases.issues]]
+key = "checker-status"
+title = "Answer Briarhedge's checker response from the ledger"
+areas = ["verifier", "contract"]
+scope = "Make the status command answer checker_response/v1 as pinned in parcel-desk, with a rerun-stable evidence digest and one verdict across all steps."
+acceptance = [
+  "It answers pass only when every step holds a complete passing report for the current inputs; otherwise fail, then inconclusive, then stale, then missing.",
+  "The evidence digest covers the steps' verification keys and their sorted case IDs and outcomes, never times, attempt IDs, logs or report bytes.",
+  "The patch is the binary-safe diff against the base commit, and the test summary stays within 4,096 characters.",
+  "Every answer validates against the pinned schema, and a test shows no check is started.",
+]
+
+[[phases.issues]]
+key = "agent-loop"
+title = "Run the agent loop with typed actions"
+areas = ["agent-loop", "workflow"]
+scope = "Turn the scripted executor into the trio's one agent loop: the model proposes typed actions (read, edit, run a check, request a preview), within a tool-call budget and a time limit."
+acceptance = [
+  "Each action is a Pydantic-validated request; an invalid action is refused and counted against the budget.",
+  "The run stops with a recorded reason when the budget or the time limit is exhausted.",
+  "The scripted planner drives the same loop, so every demo and the restart matrix run without a model.",
+]
+
+[[phases.issues]]
+key = "model-adapter"
+title = "Drive the loop with a local model command"
+areas = ["agent-loop"]
+scope = "Add the local model adapter: a command the user supplies, started once per session and spoken to in JSON Lines, with a describe reply and a timeout on every turn."
+acceptance = [
+  "The describe reply records the model identifier, quantization, runtime, context window, hardware and decoding settings.",
+  "Each turn is one validated request and response; token counts are recorded when reported and left missing, never zero, when not.",
+  "A timeout or malformed reply ends the run as an infrastructure failure, not a task failure.",
+  "A test runs the loop against a stub model command; no model SDK, API key or network is needed.",
+]
+
+[[phases.issues]]
+key = "failed-check-setting"
+title = "Return a failed check in a named, versioned shape"
+areas = ["agent-loop"]
+scope = "Add the setting that decides how a failed check is returned to the agent, with the two variants Twinseed compares, under one byte limit with a handle to the full log."
+acceptance = [
+  "One variant returns the beginning of the log; the other returns the failing assertion and its nearby frames.",
+  "Both stay within the same configured limit (4 KiB by default) and give a handle the agent's read tool can open.",
+  "The setting's name and version are recorded with every run.",
+]
+
+[[phases.issues]]
+key = "attempt-record"
+title = "Emit the attempt record for Twinseed"
+areas = ["agent-loop", "contract"]
+scope = "Write attempt_record/v1 as Twinseed decides it in parcel-desk for every run driven through the command line."
+acceptance = [
+  "Every record validates against the pinned schema and carries the Latticevine revision, the failed-check setting and the model identifier.",
+  "Tool events are ordered and carry the operation ID where one exists; the operation ID is unique across runs.",
+  "Token counts that the model did not report are absent, never zero.",
+]
+
+[[phases.issues]]
+key = "gateway-adapter"
+title = "Submit publish_preview to Briarhedge over MCP"
+areas = ["approval"]
+scope = "Add the Briarhedge adapter, installed as the briarhedge extra, which submits the same publish_preview operation through the MCP Python SDK and reads the gateway's answers as preview_request/v1."
+acceptance = [
+  "A pending answer whose patch digest differs from the recorded proposal expires the proposal.",
+  "After an expiry the adapter requests again under the same operation ID while the digests are unchanged; a rejection is final.",
+  "The gateway's answers are read as pinned, and an unrecognised decision is treated as a denial.",
+  "Tests run against a gateway double built from the pinned examples.",
+]
+
+[[phases]]
+version = "v0.4.0"
+name = "The first real path through Briarhedge"
+goal = "One approved preview flows from Latticevine's adapter through Briarhedge's gateway and back, a lost response returns the same preview ID, and Twinseed's six cases pass against the real adapters (estimate: 2 weeks, once Briarhedge reaches build-guide stage 3)."
+areas = ["approval", "contract", "harness"]
+exit_criteria = [
+  "On the real path (adapter, gateway, checker command, review, repeated call, preview and listing), one approved preview is written end to end.",
+  "A response lost after the gateway commits the preview is recovered under the same operation ID with the same preview ID.",
+  "Twinseed's six cases pass against Latticevine's real adapters and Briarhedge's gateway.",
+]
+
+[[phases.issues]]
+key = "real-path"
+title = "Run the first real path through Briarhedge's gateway"
+areas = ["approval", "harness"]
+scope = "Point a pinned Briarhedge release's checker command at the verifier's status command on the host and run one approved preview end to end, including a lost response."
+acceptance = [
+  "The gateway calls the status command on the ledger's own host and never opens the ledger file.",
+  "The run is scripted, repeatable and documented, and shows two delivery attempts, one operation ID and one preview.",
+  "What the run finds in the shared messages is reported to parcel-desk for its v0.2.0 revision.",
+]
+
+[[phases.issues]]
+key = "contract-v02"
+title = "Move to the messages revised against the real path"
+areas = ["contract"]
+scope = "Pin the parcel-desk release that revises the messages against the first real path, and update every reader and writer."
+acceptance = [
+  "The new tag and commit are pinned, and its schema test and cases file pass in CI.",
+  "Every message Latticevine writes validates against the new schemas.",
+]
+
+[[phases.issues]]
+key = "six-cases"
+title = "Pass Twinseed's six cases against the real adapters"
+areas = ["harness", "agent-loop"]
+scope = "Support Twinseed's adapter on the real path and fix what its six cases find: a lost preview response, a rejection, a changed patch, an expired approval, an interrupted check and an ordinary successful preview."
+acceptance = [
+  "All six cases pass against Latticevine's real adapters and Briarhedge's gateway.",
+  "Each fix in Latticevine has a regression test in this repository.",
+]
+
+[[phases]]
+version = "v0.5.0"
+name = "The restart matrix and scoped reuse"
+goal = "A harness developer runs the restart matrix across every durable commit and the comparison of scoped reuse with full verification, and reads the published results (estimate: 3 to 4 weeks)."
+areas = ["harness", "verifier", "workflow"]
+exit_criteria = [
+  "The list of durable commits is derived by a dry run and published with its size; every CI run crashes before and after each one, and a nightly job runs the full cross-product over at least 200 seeded sessions.",
+  "After every recovery: one preview per approved operation, no preview after a denial, no false completion, no lost source edit and identical repeated handoffs.",
+  "Scoped reuse is compared with full verification over 100 seeded mutations, and repeated check time and handoff size are published.",
+  "Scoped reuse is disabled by default and stays off if the comparison found any missed failing change.",
+]
+
+[[phases.issues]]
+key = "crash-harness"
+title = "Crash before and after every durable commit"
+areas = ["harness"]
+scope = "Wrap all four kinds of durable commit (checkpointer writes, the ledger's commit function, the preview store's commit, finalising an attempt directory) and derive the boundary list by a dry run of each seeded session."
+acceptance = [
+  "A dry run records each session's sequence of commits; the harness crashes the process group before and after each one.",
+  "The orphaned check is tested on purpose: the worker is killed while its check keeps running.",
+  "Compound cases are covered: a second crash during recovery, a repeated resume, a patch changed during review and a rejected approval.",
+  "Each session replays exactly from its seed.",
+]
+
+[[phases.issues]]
+key = "restart-matrix"
+title = "Run and publish the restart matrix"
+areas = ["harness", "devops"]
+scope = "Run the matrix over at least 200 seeded scripted sessions on the bundled tool and review stub, check the invariants after every recovery, and publish the results."
+acceptance = [
+  "Every CI run covers every boundary at least once, and a nightly job runs the full cross-product.",
+  "The invariant checker counts previews per approved operation from the listing, never from the agent's response.",
+  "The published results name the boundary count, the sessions, the seeds and any failure.",
+]
+
+[[phases.issues]]
+key = "scoped-reuse"
+title = "Reuse evidence through a declared dependency map"
+areas = ["verifier"]
+scope = "Let a plan declare which inputs each step depends on, so evidence survives a change to an unrelated file, while any undeclared change still invalidates everything."
+acceptance = [
+  "Changing a file outside a step's declared inputs keeps that step's evidence; changing a declared input, the lockfile or an undeclared file makes it stale.",
+  "The map is opt-in and off by default, and status says when evidence was reused through it.",
+]
+
+[[phases.issues]]
+key = "reuse-comparison"
+title = "Compare scoped reuse with full verification"
+areas = ["harness", "verifier"]
+scope = "Run 100 seeded mutations under both modes, report every failing change scoped reuse missed, and publish repeated check time and handoff size."
+acceptance = [
+  "Each mutation's outcome under both modes is recorded, and any missed failing change disables scoped reuse.",
+  "Repeated check time and handoff size are published with the matrix.",
+]
+
+[[phases.issues]]
+key = "bundle-retention"
+title = "Export the evidence bundle and prune by retention"
+areas = ["verifier"]
+scope = "Add the portable JSON evidence bundle and the retention command that marks pruned artefacts unavailable without deleting their history."
+acceptance = [
+  "The bundle validates against its generated schema and holds the plan, events and report digests needed to check a handoff elsewhere.",
+  "Pruning appends an event; a pruned report stays listed with its digest as unavailable.",
+]
+
+[[phases]]
+version = "v1.0.0"
+name = "Freeze and release"
+goal = "A harness developer installs the released wheels on a clean machine and replays the approval, the crash and the recovery with the bundled tool, after Briarhedge's release and before Twinseed's (estimate: 2 to 3 weeks)."
+areas = ["devops", "workflow", "verifier", "harness"]
+exit_criteria = [
+  "The release candidate passes Twinseed's six cases against the real adapters, and graph state and every verifier message are frozen.",
+  "A clean install from the published wheels replays the approval, the crash and the recovery with the bundled tool by following the guide.",
+  "The restart matrix, the reuse comparison, the workflow diagram, a scrubbed example handoff and the comparison of clean, interrupted and stale states are published.",
+]
+
+[[phases.issues]]
+key = "freeze"
+title = "Freeze graph state and the verifier's messages"
+areas = ["workflow", "verifier"]
+scope = "Cut v1.0.0-rc.1 once Twinseed's six cases pass against the real adapters: freeze the graph state and every verifier message, and test resuming threads and reading ledgers written by earlier releases."
+acceptance = [
+  "Every message schema is marked frozen at v1, and CI fails on a change to a frozen schema.",
+  "Threads paused by the previous release resume, and ledgers written by it are read, in CI.",
+  "The release candidate passes Twinseed's six cases.",
+]
+
+[[phases.issues]]
+key = "release-pipeline"
+title = "Build and publish the wheels and binaries"
+areas = ["devops"]
+scope = "Build both wheels and the bare verifier binaries for Linux x86_64 and arm64 and macOS arm64 and x86_64 with maturin-action, and publish them to a GitHub release and to PyPI through Trusted Publishing."
+acceptance = [
+  "A tag builds every wheel, source distribution and binary, with SHA-256 checksums, and attaches them and the Compose profile to the release.",
+  "Both wheels are published to PyPI through Trusted Publishing, with no stored token.",
+  "latticevine pins the exact latticevine-verifier version, and a clean `pip install latticevine` runs the demo.",
+]
+
+[[phases.issues]]
+key = "release-docs"
+title = "Publish the guide, the demo and the workflow diagram"
+areas = ["devops", "harness"]
+scope = "Write the installation and demo guide and publish the workflow diagram, a scrubbed example handoff and the visual comparison of clean, interrupted and stale states."
+acceptance = [
+  "A reader follows the guide on a clean Linux or macOS machine with a free container engine and replays the approval, crash and recovery.",
+  "The example handoff and the comparison are generated from a real run and contain no personal data.",
+]
+
+[[phases.issues]]
+key = "security-review"
+title = "Review the guarantees and security invariants before release"
+areas = ["devops", "verifier", "workflow"]
+scope = "Check every guarantee in docs/PRODUCT.md and every invariant in SECURITY.md against its tests, and close any gap before tagging."
+acceptance = [
+  "Each guarantee and security invariant is mapped to the test that enforces it, and the map is published.",
+  "No open issue is labelled as a guarantee or security failure.",
+]
+
+[[phases.issues]]
+key = "release"
+title = "Release v1.0.0"
+areas = ["devops"]
+scope = "Tag v1.0.0 after Briarhedge's v1.0.0, with the change log and the published results."
+acceptance = [
+  "Briarhedge's v1.0.0 is released and pinned before the tag.",
+  "Every item of the release checklist is ticked.",
+]
+
+[release]
+checklist = [
+  "Briarhedge's v1.0.0 is released, and the pinned parcel-desk tag is the trio's v1.0.0.",
+  "The release candidate passed Twinseed's six cases against the real adapters, and nothing frozen changed since.",
+  "The restart matrix passed its full cross-product on the release commit, and its results are published with the boundary count.",
+  "The reuse comparison is published, and scoped reuse is off by default.",
+  "A clean `pip install latticevine` on Linux and on macOS replays the approval, crash and recovery with the bundled tool.",
+  "Every wheel, binary and checksum is attached to the GitHub release, and both wheels are on PyPI.",
+  "Every guarantee in docs/PRODUCT.md maps to a passing test, and no guarantee or security issue is open.",
+  "The change log names every message and schema the release changes.",
+]
+
+[horizons]
+items = [
+  "Glass Canopy's hook: one trace per attempt and the trace context passed on each tool call, as a minor release.",
+  "Rootloom's hook: the starting context packet supplied through a configured command, as a minor release.",
+  "The brief's open question: whether a short human-written note shortens recovery beyond the generated summary, measured as time to the first correct next action across paired interruption exercises.",
+  "Power-loss testing of the ledger and checkpoints, beyond the process crashes the restart matrix covers.",
+  "Several checkouts or concurrent sessions on one ledger.",
+  "Windows support.",
+  "Publishing the verifier to crates.io, if users ask for cargo install.",
+]
