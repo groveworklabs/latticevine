@@ -37,6 +37,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install the Rust toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
+      # Also clones the pinned parcel-desk tag, and fails unless it names the
+      # pinned commit.
+      - run: make setup
       - run: make lint
       # Run the tests even when lint fails, so one run reports both.
       - if: ${{ !cancelled() }}

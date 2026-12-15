@@ -97,9 +97,10 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
   - Never swallow an error. An outcome that cannot be confirmed stops for a human.
   - Tests need no network or model. PostgreSQL runs as a local service, and MCP and model commands are doubles.
 - **Verification before pushing:** run `make lint test` and fix everything it reports. CI runs the same targets on Linux and macOS, on Python 3.12 and 3.15.
-  - `make setup` prepares the environment with `uv sync`, which also builds the verifier and rebuilds it whenever its Rust sources change. It needs uv and rustup; `rust-toolchain.toml` pins the toolchain.
+  - `make setup` prepares the environment with `uv sync`, which also builds the verifier and rebuilds it whenever its Rust sources change. It clones the pinned `parcel-desk` tag into `.parcel-desk/`, refusing it unless the tag names the pinned commit, and caches what the nickname checks install so the tests run offline. It needs uv, rustup and network access; `rust-toolchain.toml` pins the toolchain.
   - `make lint`: `uv lock --check`, `ruff format --check`, `ruff check`, `mypy --strict`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`.
-  - `make test`: pytest in strict mode with a per-test timeout, and `cargo test --locked`, which also fails when a committed schema differs from its regenerated one.
+  - `make test`: pytest in strict mode with a per-test timeout, `parcel-desk`'s own schema test against the pinned copy, and `cargo test --locked`, which also fails when a committed schema differs from its regenerated one.
+  - **The `parcel-desk` pin** is `TAG` and `COMMIT` in `src/latticevine/parcel_desk.py`, and nowhere else. Move both together, after reading `parcel-desk`'s `CHANGELOG.md`, and never to a branch or an untagged commit.
   - `make build`: `uv build` of both packages into `dist/`.
   - `make audit`: `pip-audit` on the locked Python dependencies, and `cargo deny check` on the Rust dependencies' advisories, licences and sources. It needs `cargo-deny` installed.
   - `make schemas` regenerates the verifier's JSON Schemas; `make format` applies ruff's and rustfmt's formatting.

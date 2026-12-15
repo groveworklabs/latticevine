@@ -31,3 +31,6 @@ __pycache__/
 
 # Package index credentials (releases use Trusted Publishing, never a stored token)
 .pypirc
+
+# The pinned parcel-desk clone that `make setup` makes
+.parcel-desk/
