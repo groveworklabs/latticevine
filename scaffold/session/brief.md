@@ -250,3 +250,106 @@ Copied from that message:
    The owner's answer, the option they chose, verbatim: "MIT (Recommended)"
 
 No other question was asked. Everything else the brief leaves open is either settled by the research stage (the verifier's crates and evidence store, the Python packaging) or the roadmap stage (week estimates), or stated as an assumption in the playback.
+
+## Playback
+
+As presented to the owner and confirmed by them, word for word.
+
+### 1. Product statement
+
+**Latticevine** is a durable workflow for coding agents. It picks up a feature where the last session stopped, without that session's chat history.
+
+- A Python LangGraph workflow plans, executes, verifies, retries within limits and pauses for human review. It saves its state to PostgreSQL, so a worker that is killed resumes the same thread.
+- A separate Rust verifier keeps an append-only evidence ledger. Each entry is keyed by digests of the files on disk and everything else the check depends on. So the next session can tell an agent's claim ("tests green") from a result that still holds for the current files. It treats an interrupted check as interrupted instead of trusting it, and marks evidence stale when its inputs change.
+- Every side effect carries a stable operation ID. If a response is lost after a preview is written, there is still one preview, not two.
+
+It serves three users:
+
+- **coding agents**, which need the first unfinished step they can run after a fresh start;
+- **reviewers**, who approve an exact patch together with its test results;
+- **harness developers**, who force an interruption and measure how much work recovery repeats.
+
+It should exist because today a handoff is a progress note or a ticked box, which only records what the agent believed. Latticevine records what a check proved and for which inputs, and it says why a step that was finished needs attention again. It is also the trio's one agent loop: Twinseed drives it, and Briarhedge approves its `publish_preview` call.
+
+### 2. What `v1.0.0` means
+
+- **The restart matrix passes.** The list of event boundaries is derived from the code, and its size is published. The run interrupts every boundary across at least 200 seeded scripted sessions, using the bundled preview tool and review stub. It includes:
+  - crashes on both sides of the preview commit;
+  - a second crash during recovery;
+  - a repeated resume;
+  - patches changed during review;
+  - rejected approvals.
+- **The results:**
+  - one preview per approved operation;
+  - no previews after a denial;
+  - no false completions;
+  - no lost source edits;
+  - the same result each time a handoff is inspected.
+- **Scoped reuse is measured.** It is compared with full reruns over 100 seeded changes. Checking the whole workspace stays the default, and scoped reuse is turned off if it misses any failing change. Repeated check time and handoff size are published.
+- **The gateway path passes.** Twinseed's six cases pass against the real adapters, and no schema is frozen before they do. Latticevine is released after Briarhedge and before Twinseed.
+- **A clean install works.** The release publishes the Rust binary, the Python package, the Compose profile, the workflow diagram and the demo. A clean install replays the approval, the crash and the recovery using the bundled tool.
+
+`v0.1.0` is done when a fresh process finds the unfinished work, a note cannot override a failed check, and resuming leaves the source files byte-for-byte unchanged.
+
+### 3. Constraints
+
+**Fixed (the owner's decisions):**
+
+1. **Stack:** Python with LangGraph for the workflow, PostgreSQL for checkpoints (one thread ID per feature), and Rust for the verifier. Python calls the verifier through a versioned JSON command-line interface. A local LangGraph checkpointer is allowed for the first scripted demo.
+2. **Pausing and resuming:** the graph runs with `durability="sync"`. The proposal is saved in its own node before `interrupt()`, and the paused node writes nothing. The graph resumes with `Command(resume=...)` on the original thread, and the decision is validated before anything is sent.
+3. **The verifier owns the evidence:**
+   - The key is a whole-workspace digest plus everything else the check depends on.
+   - Digests are compared before and after each check, and each attempt gets a new directory.
+   - A check that ran zero required cases is inconclusive.
+   - A check with no completion record was interrupted.
+   - A saved checkpoint alone never marks a step verified.
+   - The ledger and reports live outside the checkout.
+4. **A read-only status command** answers Briarhedge's checker schema from the ledger and never starts a check. It answers pass only when every step has a complete passing report for the current files, and unknown for an interrupted or inconclusive check.
+5. **The one agent loop:** Twinseed drives it through an adapter and compares two settings of the failed-check response. Latticevine provides the local model adapter and emits the attempt record.
+6. **Approval:** the bundled review stub decides when Latticevine runs alone. With Briarhedge, the gateway decides:
+   - after approval, the driver resumes the thread and the graph repeats `publish_preview` under the same operation ID;
+   - after an expiry, Latticevine asks again under the same ID while the digests are unchanged;
+   - a rejection is final for that operation;
+   - a patch digest that no longer matches expires the proposal.
+7. **The bundled preview tool** stores the operation ID and request digest in the same transaction as the preview. It publishes the same read-only listing as the gateway and replays the stored result when a call is retried. An outcome it cannot confirm stops for a human.
+8. **`parcel-desk`:** Latticevine pins a tag and records its commit, and uses its app and nickname fixture. Each agent gets an export of `app/` at that tag. The fixture's checks run from outside that export. Reports are JUnit XML in pytest's `xunit2` format. Latticevine decides none of the five shared messages, and it owns the thread ID, the operation ID and the optional trace ID.
+9. The restart matrix runs on the bundled tool and review stub; Twinseed's six cases cover the gateway path.
+10. **Zero cost:** PostgreSQL runs in local Compose and the ledger stays on local disk. No paid service is needed.
+11. **Build order:** the roadmap follows the build guide's stages and marks each place it departs from the brief's milestones.
+12. Everything else in the brief and in the build guide's contract table, as written.
+
+**Open (settled by research and the ADR, and estimates at the roadmap stage):**
+
+- the verifier's crates and tools (the brief proposes clap, serde, petgraph, proptest, a JUnit reader and Git porcelain v2);
+- the evidence store (the brief proposes SQLite through rusqlite);
+- how the Python side is packaged;
+- week estimates.
+
+The brief's own open question stays open: does a short human-written note help recovery more than a generated summary?
+
+### 4. Distribution, license, reviewers
+
+- **License:** MIT, the owner's answer.
+- **Distribution (assumption):** open source on GitHub, with the binary, Python package and Compose profile attached to a GitHub release. Whether to also publish to crates.io and PyPI is decided in the ADR.
+- **Reviewers (assumption, from the build guide's "One developer"):** the owner is the only reviewer, so `Protect main` requires zero approvals.
+
+### 5. Non-goals
+
+- Reconstructing private model reasoning or keeping whole conversations.
+- Resolving competing branches, scheduling parallel agents, or committing a developer's work automatically.
+- Judging a feature correct from a ticked box or a successful exit code alone.
+- Deciding any of the five shared messages.
+- Approving or writing previews when running through Briarhedge.
+- Depending on an extension (Sproutmill, Glass Canopy, Rootloom). Each attaches after `v1.0.0` in a minor release.
+
+### Further assumptions
+
+Each labelled as an assumption in the playback, for the owner to correct:
+
+- **Platforms:** Linux and macOS only. No Windows for `v1.0.0`, because the crash tests kill processes at chosen points.
+- **Website:** `lattice.groveworklabs.com` from the brief's header belongs to the portfolio site, not this repository. The example handoff and the comparison of states are published here and in the release.
+- **Models:** the local model adapter runs a model through a command the owner supplies. CI, the demo and the restart matrix need no paid model API.
+
+## Confirmation
+
+Yes, confirmed
