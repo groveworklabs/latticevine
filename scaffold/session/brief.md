@@ -242,3 +242,11 @@ Copied from that message:
 > Open, for you to settle through the playbook: the Rust crates and the evidence store behind the verifier, how the Python side is packaged, and week estimates. The brief states no license, so ask the owner; mention that `parcel-desk` chose MIT.
 >
 > **At the roadmap stage (Stage 4).** The build guide's stage table moves some work earlier than the brief's milestone table: the gateway adapter, the status command, the local model adapter and the configurable failed-check response are all stage 3 work, needed before the first real path with Briarhedge. The brief's milestones have no entry for the model adapter or the failed-check setting. Order the roadmap to match the build guide's stages and point out each place it departs from the brief's milestones.
+
+## Questions and answers
+
+1. **License.** Asked: "Latticevine, Stage 1: the brief states no license. Which license should the groveworklabs/latticevine repository use? (parcel-desk, which Latticevine pins, chose MIT.)" The options offered were MIT (marked recommended, as the same license as `parcel-desk`), Apache-2.0, and MIT OR Apache-2.0.
+
+   The owner's answer, the option they chose, verbatim: "MIT (Recommended)"
+
+No other question was asked. Everything else the brief leaves open is either settled by the research stage (the verifier's crates and evidence store, the Python packaging) or the roadmap stage (week estimates), or stated as an assumption in the playback.
