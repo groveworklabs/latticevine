@@ -84,7 +84,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 ## 3. Stack Discipline
 
 - **Generated files:**
-  - The JSON Schemas of the verifier's messages are generated from its Rust types with schemars. Regenerate them; never edit them by hand.
+  - The JSON Schemas of the verifier's messages, in `verifier/schemas`, are generated from its Rust types with schemars. Regenerate them with `make schemas` and commit them with the change; never edit them by hand.
   - `uv.lock` and `Cargo.lock` change only through `uv` and `cargo`.
 - **Migrations:**
   - A schema change to the ledger or the preview store is a new numbered migration, committed with the code that needs it. A merged migration is never edited.
@@ -96,7 +96,13 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
   - The workflow is synchronous; async code lives only inside the Briarhedge adapter.
   - Never swallow an error. An outcome that cannot be confirmed stops for a human.
   - Tests need no network or model. PostgreSQL runs as a local service, and MCP and model commands are doubles.
-- **Verification before pushing:** there are no commands yet. The sub-issue "Scaffold the repository, dev environment and CI" in `v0.1.0` establishes them, and this section will list them.
+- **Verification before pushing:** run `make lint test` and fix everything it reports. CI runs the same targets on Linux and macOS, on Python 3.12 and 3.15.
+  - `make setup` prepares the environment with `uv sync`, which also builds the verifier and rebuilds it whenever its Rust sources change. It needs uv and rustup; `rust-toolchain.toml` pins the toolchain.
+  - `make lint`: `uv lock --check`, `ruff format --check`, `ruff check`, `mypy --strict`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`.
+  - `make test`: pytest in strict mode with a per-test timeout, and `cargo test --locked`, which also fails when a committed schema differs from its regenerated one.
+  - `make build`: `uv build` of both packages into `dist/`.
+  - `make audit`: `pip-audit` on the locked Python dependencies, and `cargo deny check` on the Rust dependencies' advisories, licences and sources. It needs `cargo-deny` installed.
+  - `make schemas` regenerates the verifier's JSON Schemas; `make format` applies ruff's and rustfmt's formatting.
 
 ## 4. Git, Branch and Pull Request Workflow
 

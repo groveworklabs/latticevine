@@ -1,0 +1,44 @@
+[project]
+name = "latticevine"
+version = "0.1.0"
+description = "Durable coding-agent workflows with verified handoffs."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+# Released together from one tag: latticevine needs exactly its own version.
+dependencies = ["latticevine-verifier==0.1.0"]
+
+[project.scripts]
+latticevine = "latticevine.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.workspace]
+members = ["verifier"]
+
+[tool.uv.sources]
+latticevine-verifier = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pip-audit>=2.10.1",
+    "pytest>=9.2.0",
+    "pytest-timeout>=2.4.0",
+    "ruff>=0.17.7",
+]
+
+[tool.pytest]
+strict = true
+testpaths = ["tests"]
+timeout = "60"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "DTZ"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests"]

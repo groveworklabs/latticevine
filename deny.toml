@@ -1,0 +1,31 @@
+# `cargo deny check`: the verifier's dependencies' advisories, licences, bans
+# and sources. Every vulnerability fails the check.
+
+[graph]
+# The platforms the verifier supports: Linux and macOS, x86_64 and arm64.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[licenses]
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+
+[licenses.private]
+# The verifier itself is never published to a registry.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

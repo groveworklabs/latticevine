@@ -11,13 +11,31 @@ Where GitHub offers rulesets to this repository, the `main` branch is protected 
 - **Pull Requests required:** Direct pushes to `main` are blocked; every change lands via a PR.
 - **Linear history enforced:** Merge commits are disabled; **Squash & Merge** is the default (using the PR title as the commit subject), with Rebase & Merge available when multi-commit history is intentional.
 - **Force pushes & deletions blocked:** `main` cannot be force-pushed or deleted.
-- **Required status checks:** `PR Conventions` and `Secret scan` from the first session; the scaffold sub-issue adds the project's CI checks. CodeQL runs on every pull request and reports to the Security tab; it is not a required check until the scaffold sub-issue decides.
+- **Required status checks:** `PR Conventions` and `Secret scan`, and CI's `Check (<os>, Python <version>)` for `ubuntu-latest` and `macos-latest` on Python 3.12 and 3.15, `Build` and `Audit`. A renamed CI job blocks every merge until the ruleset is changed with it. CodeQL analyses Actions, Python and Rust on every pull request and reports to the Security tab; it is not a required check, so an outage of the analysis cannot block a merge.
 - **Conversation resolution:** All PR review threads must be resolved prior to merge.
 - **Auto-delete head branches:** Merged PR branches are deleted automatically on GitHub.
 
 ---
 
-## 2. Branch Naming Convention
+## 2. Development Setup
+
+You need [uv](https://docs.astral.sh/uv/) and [rustup](https://rustup.rs/); `rust-toolchain.toml` pins the Rust toolchain, and uv provides Python. The repository is one uv workspace: the Python package `latticevine` at the root, and the Rust verifier `latticevine-verifier` in `verifier/`, built into a wheel with maturin.
+
+| Command | What it does |
+| :--- | :--- |
+| `make setup` | `uv sync`: creates `.venv` and builds the verifier into it, rebuilding it whenever its Rust sources change. |
+| `make lint` | `uv lock --check`, `ruff format --check`, `ruff check`, `mypy --strict`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`. |
+| `make test` | pytest in strict mode with a per-test timeout, and `cargo test --locked`, which also fails when a committed schema differs from its regenerated one. |
+| `make build` | `uv build` of both packages into `dist/`. |
+| `make audit` | `pip-audit` on the locked Python dependencies and `cargo deny check` on the Rust ones; needs `cargo-deny` installed. |
+| `make schemas` | Regenerates the verifier's JSON Schemas in `verifier/schemas` from its Rust types. Commit them with the change; never edit them by hand. |
+| `make format` | Applies ruff's and rustfmt's formatting. |
+
+`uv run latticevine --version` prints both packages' versions, and refuses to run with a verifier of another version. Copy `.env.example` to `.env` for the settings; never commit `.env`.
+
+---
+
+## 3. Branch Naming Convention
 
 All feature and maintenance branches must follow:
 
@@ -61,7 +79,7 @@ A pull request from such a branch closes no issue.
 
 ---
 
-## 3. Commit Messages & PR Titles (Conventional Commits)
+## 4. Commit Messages & PR Titles (Conventional Commits)
 
 PR titles and squash commit messages must follow [Conventional Commits](https://www.conventionalcommits.org/):
 
@@ -84,7 +102,7 @@ Use `!` before `:` (e.g., `feat(api)!: ...`) for breaking changes.
 
 ---
 
-## 4. Issue & Milestone Workflow
+## 5. Issue & Milestone Workflow
 
 All pre-GA work is tracked under the single **`v1.0.0`** GitHub Milestone:
 
@@ -96,13 +114,13 @@ Each sub-issue is sized for one or two focused pull requests. Each sub-issue own
 
 ---
 
-## 5. Pull Request Checklist
+## 6. Pull Request Checklist
 
 Before requesting review or merging a PR, verify:
 
 1. Branch name and PR title pass the `PR Conventions` check.
 2. PR links its one sub-issue with `Closes #N`, or `Refs #N` if a later PR will complete it.
-3. Tests cover both happy paths and failure/edge cases, and pass.
+3. Tests cover both happy paths and failure/edge cases, and `make lint test` passes.
 
 4. **Latticevine invariants** (when the change touches the workflow, the verifier, the preview tool or an adapter):
    - Nothing but the verifier marks a step verified, and checkpoints hold references, never verdicts (`AGENTS.md` invariant 1).
@@ -120,7 +138,7 @@ Before requesting review or merging a PR, verify:
 
 ---
 
-## 6. Versioning & Releases
+## 7. Versioning & Releases
 
 `Latticevine` follows [Semantic Versioning 2.0.0](https://semver.org/):
 

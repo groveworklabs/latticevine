@@ -1,0 +1,15 @@
+[package]
+name = "latticevine-verifier"
+version = "0.1.0"
+edition = "2024"
+description = "The evidence ledger and checker for Latticevine's coding-agent workflow."
+license = "MIT"
+repository = "https://github.com/groveworklabs/latticevine"
+# Shipped as a binary in a Python wheel and on GitHub releases; it offers no library.
+publish = false
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

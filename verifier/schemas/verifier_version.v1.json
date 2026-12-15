@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VerifierVersion",
+  "description": "The verifier's version, so that the workflow can refuse a verifier\nother than the one it was released with.",
+  "type": "object",
+  "properties": {
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "verifier_version/v1"
+    },
+    "version": {
+      "description": "The verifier's package version.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message",
+    "version"
+  ]
+}
