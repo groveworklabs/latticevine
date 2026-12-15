@@ -50,7 +50,14 @@ A pull request from such a branch closes no issue.
 
 > Automated dependency bots (`dependabot/*`, `renovate/*`) are automatically exempted by CI.
 
-<!-- scaffold:write documents.md#contributing-branch-examples -->
+**Examples:**
+
+- `chore/2-scaffold-repository-and-ci`: the scaffold sub-issue "Scaffold the repository, dev environment and CI"
+- `feat/6-append-only-evidence-ledger`: the sub-issue "Record evidence in an append-only ledger"
+- `feat/16-write-bundled-preview-once`: the sub-issue "Write the bundled preview once per approved operation"
+- `fix/42-refuse-report-with-extra-cases`: a bug fix with its own issue, opened after the roadmap
+- `docs/clarify-checkout-preparation`: a documentation change with no sub-issue; its pull request closes no issue
+- `release/40-release-v1.0.0`: the release sub-issue "Release v1.0.0"
 
 ---
 
@@ -67,7 +74,13 @@ Use `!` before `:` (e.g., `feat(api)!: ...`) for breaking changes.
 
 > **Enforced automatically:** The `PR Conventions` GitHub Actions workflow validates both the branch name and PR title on every pull request.
 
-<!-- scaffold:write documents.md#contributing-title-examples -->
+**Examples:**
+
+- `feat(verifier): record evidence in an append-only ledger`
+- `fix(approval): refuse a preview once the operation is rejected`
+- `docs: add the product specification and the roadmap to v1.0.0`
+- `ci: run the restart matrix's full cross-product nightly`
+- `feat(workflow)!: stop resuming threads paused by graph version 1`
 
 ---
 
@@ -91,7 +104,19 @@ Before requesting review or merging a PR, verify:
 2. PR links its one sub-issue with `Closes #N`, or `Refs #N` if a later PR will complete it.
 3. Tests cover both happy paths and failure/edge cases, and pass.
 
-<!-- scaffold:write documents.md#contributing-invariants -->
+4. **Latticevine invariants** (when the change touches the workflow, the verifier, the preview tool or an adapter):
+   - Nothing but the verifier marks a step verified, and checkpoints hold references, never verdicts (`AGENTS.md` invariant 1).
+   - The whole verification key is recomputed after a check; a missing, changed or mismatched report, or zero executed cases, is never a pass (invariant 2).
+   - A check's start is committed before it runs, a start without a finish reads as inconclusive, and no second check starts while the lock is held (invariant 3).
+   - A dispatch with no answer for its operation ID routes to review and is never retried under a new operation ID (invariant 4).
+   - Any new input a check depends on is added to the verification key with its own digest, and checks see only declared environment variables (invariant 5).
+   - Eligible inputs come only from tracked files and in-tree `.gitignore` files, less the configured exclusions; scoped reuse stays opt-in (invariant 6).
+   - No ledger event is updated or deleted, and no finalised attempt directory is edited (invariant 7).
+   - Operation IDs are random UUIDs minted in a node of their own before any side effect, and never come from the model (invariant 8).
+   - A preview is written only under a recorded approval for the same patch digest, after a fresh pass from the verifier, in one transaction with its operation ID (invariant 9).
+   - Every Git call uses the private index and pinned configuration, and read-only commands write no ledger event (invariant 10).
+   - Edits are applied only on their expected starting digest, and every cross-store write carries an ID checkpointed before the call (invariant 11).
+   - Graph state stays plain JSON, changes by add-then-remove, and any incompatible change bumps the graph version and its resumable set (invariant 12).
 
 ---
 
@@ -103,4 +128,13 @@ Before requesting review or merging a PR, verify:
 - `v1.0.0-rc.1`: Feature-complete release candidate for final testing and sign-off.
 - `v1.0.0`: General Availability release with the backwards-compatibility guarantees below.
 
-<!-- scaffold:write documents.md#contributing-compatibility -->
+From `v1.0.0`, within each major version:
+
+- **The verifier's messages:** every message keeps its version marker's shape. No field is removed, renamed or retyped, and no field becomes required; an incompatible message takes a new marker.
+- **The command lines:** the commands, flags and exit codes of `latticevine` and `latticevine-verifier` keep their meaning, including the status command Briarhedge's gateway calls and the driver Twinseed's adapter calls.
+- **Plans and configuration:** the plan format, the named command registry and the settings in the installation guide keep their names and meaning.
+- **The ledger:** every release reads ledgers written by any earlier release of the same major version, and never rewrites their history.
+- **Paused threads:** every release resumes threads paused by any earlier release of the same major version.
+- **Shared messages:** Latticevine reads and writes the `parcel-desk` messages under the major versions it pins; moving to a new message major version is a breaking change.
+
+A change that breaks any of these waits for the next major version and is marked with `!` in its pull request title.

@@ -14,3 +14,20 @@ Thumbs.db
 
 # Scratch
 tmp/
+
+# Python build output, environments and tool caches (ruff, mypy, pytest)
+__pycache__/
+*.py[cod]
+.venv/
+/dist/
+/build/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Rust and maturin build output
+/target/
+
+# Package index credentials (releases use Trusted Publishing, never a stored token)
+.pypirc
