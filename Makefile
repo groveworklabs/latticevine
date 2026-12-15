@@ -5,11 +5,18 @@
 # GNU make 3.81 that macOS ships ignores.
 SHELL := bash
 
+# The pinned parcel-desk release, for the tests and the agent's checkout.
+PARCEL_DESK := .parcel-desk
+
 .PHONY: setup lint format test build audit schemas
 
-# Also builds the verifier, and rebuilds it whenever its Rust sources change.
+# uv sync also builds the verifier, and rebuilds it whenever its Rust sources
+# change. The nickname checks install the application and pytest (the version
+# run_check.py pins) into fresh environments; cache both, so tests run offline.
 setup:
 	uv sync --locked
+	uv run --locked latticevine clone-parcel-desk $(PARCEL_DESK)
+	uv run --no-project --with ./$(PARCEL_DESK)/app --with pytest==9.2.0 python -c ""
 
 lint:
 	uv lock --check
@@ -25,8 +32,10 @@ format:
 	cargo fmt
 
 # cargo test also fails if a committed schema differs from its regenerated one.
+# parcel-desk's own schema test runs against the pinned copy.
 test:
 	uv run --locked pytest
+	uv run --locked python -m pytest $(PARCEL_DESK)/contract/tests
 	cargo test --locked
 
 build:

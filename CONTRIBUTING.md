@@ -23,15 +23,19 @@ You need [uv](https://docs.astral.sh/uv/) and [rustup](https://rustup.rs/); `rus
 
 | Command | What it does |
 | :--- | :--- |
-| `make setup` | `uv sync`: creates `.venv` and builds the verifier into it, rebuilding it whenever its Rust sources change. |
+| `make setup` | `uv sync`: creates `.venv` and builds the verifier into it, rebuilding it whenever its Rust sources change. Clones the pinned `parcel-desk` tag into `.parcel-desk/` and refuses it unless the tag names the pinned commit. Caches what the nickname checks install, so the tests run offline. |
 | `make lint` | `uv lock --check`, `ruff format --check`, `ruff check`, `mypy --strict`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`. |
-| `make test` | pytest in strict mode with a per-test timeout, and `cargo test --locked`, which also fails when a committed schema differs from its regenerated one. |
+| `make test` | pytest in strict mode with a per-test timeout, `parcel-desk`'s own schema test (`python -m pytest .parcel-desk/contract/tests`), and `cargo test --locked`, which also fails when a committed schema differs from its regenerated one. |
 | `make build` | `uv build` of both packages into `dist/`. |
 | `make audit` | `pip-audit` on the locked Python dependencies and `cargo deny check` on the Rust ones; needs `cargo-deny` installed. |
 | `make schemas` | Regenerates the verifier's JSON Schemas in `verifier/schemas` from its Rust types. Commit them with the change; never edit them by hand. |
 | `make format` | Applies ruff's and rustfmt's formatting. |
 
 `uv run latticevine --version` prints both packages' versions, and refuses to run with a verifier of another version. Copy `.env.example` to `.env` for the settings; never commit `.env`.
+
+`uv run latticevine checkout <destination> --parcel-desk .parcel-desk` makes an agent's checkout: `parcel-desk`'s `app/` at the pinned commit, as a new Git repository whose one commit is the base. It prints the base commit's ID. `latticevine clone-parcel-desk <directory>` makes or checks a clone for `LATTICEVINE_PARCEL_DESK_DIR`.
+
+**Moving the `parcel-desk` pin:** the tag and its commit are `TAG` and `COMMIT` in `src/latticevine/parcel_desk.py`, and nowhere else. Read `parcel-desk`'s `CHANGELOG.md`, change both together, and delete `.parcel-desk/` before `make setup` clones the new tag. Never pin a branch or an untagged commit.
 
 ---
 
