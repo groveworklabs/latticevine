@@ -1,0 +1,27 @@
+[project]
+name = "latticevine-verifier"
+dynamic = ["version"]
+description = "The evidence ledger and checker for Latticevine's coding-agent workflow."
+readme = "../README.md"
+license = "MIT"
+requires-python = ">=3.12"
+
+[build-system]
+requires = ["maturin>=1.16.0,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+bindings = "bin"
+locked = true
+
+[tool.uv]
+# Rebuild the verifier whenever its Rust sources, manifests or toolchain change,
+# so no test runs a stale binary.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../Cargo.toml" },
+    { file = "../Cargo.lock" },
+    { file = "../rust-toolchain.toml" },
+]
