@@ -1,6 +1,6 @@
 # ADR-0001: A LangGraph workflow on PostgreSQL beside a Rust verifier with a SQLite evidence ledger
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Decision makers:** `edward-sf` (owner)
 
@@ -271,7 +271,7 @@ The stack by component. A number in brackets is a guarantee in `docs/PRODUCT.md`
   - the Compose profile.
 
   Briarhedge can point its checker command at the bare binary.
-- **Publishing the two wheels to PyPI through Trusted Publishing,** as DBOS and Codex do, is proposed. It needs the owner's PyPI account, so it is a **decision for the owner at Gate 1**. With it, one `pip install latticevine` gets both; without it, installation is from the release's wheels.
+- **The two wheels are published to PyPI through Trusted Publishing,** as DBOS and Codex do, so one `pip install latticevine` gets both. The owner approved this at Gate 1; it needs the owner's PyPI account.
 - **The verifier is not published to crates.io,** because it offers no library.
 
 **Contract and quality gates**
@@ -365,12 +365,14 @@ The decision gives three stores, each the authority for one fact, joined only by
   - The `v0.1.0` tag, with the nickname fixture, is not cut.
   - Mitigation: the first version needs only the application and the fixture. The status command, the listing and the attempt record are built against the pinned schemas once tagged, as the build guide orders.
 - **The status command must run on the ledger's own machine and operating system.** WAL does not work across hosts, and a container on macOS is another operating system. If Briarhedge's gateway runs in a container, it calls the command on the host instead of opening the ledger. This is raised with the owner at Gate 1, for Briarhedge's design.
-- **Decisions this raises for the owner at Gate 1:**
+- **Decisions the owner approved at Gate 1** ("Approve", 15 December 2026), together with this ADR:
   - **The verdict's name.** The confirmed playback says `unknown` where the recorded schema says `inconclusive`. Latticevine follows the schema.
   - **The typed request no longer carries the operation ID,** a change to a sentence of the brief.
   - **"One thread ID per feature" read as one feature in one checkout,** so that each Twinseed run, in its own checkout, is its own thread.
   - **A stop reason for a run that stops for a human.** Twinseed's agreed stop reasons are `finished`, `tool_budget_exhausted`, `timed_out` and `infrastructure_failure`, and none fits a run that guarantee 2 or a pending review stops. Latticevine needs one to emit an honest attempt record.
   - **Publishing to PyPI.**
+
+  The stop reason is Twinseed's to add to `attempt_record/v1`, and running the gateway's checker command on the host is Briarhedge's to adopt. Until Twinseed adds a stop reason, a run that stops for a human emits no attempt record rather than a wrong one.
 - **PostgreSQL in a container is required for the release workflow.** Mitigation: the first demo uses `SqliteSaver` and needs no container. Compose runs on free engines, and DBOS's CI runs PostgreSQL the same way, as a service container.
 - **Release wheels need cross-builds** for four targets. Mitigation: `maturin-action` builds them on GitHub's free runners.
 - **No Windows support.**
