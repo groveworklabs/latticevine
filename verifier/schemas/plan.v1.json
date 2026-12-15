@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Plan",
+  "description": "A plan: the steps of one feature, each with its prerequisites and the\nnamed checks that verify it. Unknown fields are refused.",
+  "type": "object",
+  "properties": {
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "plan/v1"
+    },
+    "steps": {
+      "description": "The steps, in any order: the verifier orders them by their\nprerequisites, and the order in the file changes neither that order nor\nthe plan's digest.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "message",
+    "steps"
+  ],
+  "$defs": {
+    "Step": {
+      "description": "One step of a plan.",
+      "type": "object",
+      "properties": {
+        "checks": {
+          "description": "The acceptance checks: the names of verification commands in the\nverifier's command registry, whose passing reports verify this step.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "minItems": 1
+        },
+        "id": {
+          "description": "The step's stable ID, unique in the plan.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "prerequisites": {
+          "description": "The IDs of the steps that come before this one.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "prerequisites",
+        "checks"
+      ]
+    }
+  }
+}

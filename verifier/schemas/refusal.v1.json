@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Refusal",
+  "description": "The reply to a request the verifier refused. Nothing was recorded.",
+  "type": "object",
+  "properties": {
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "refusal/v1"
+    },
+    "problems": {
+      "description": "Every problem found, at least one.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Problem"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "message",
+    "problems"
+  ],
+  "$defs": {
+    "Problem": {
+      "description": "One reason for a refusal.",
+      "type": "object",
+      "properties": {
+        "detail": {
+          "description": "The problem in words, for a person.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ProblemKind"
+        },
+        "steps": {
+          "description": "The IDs of the steps involved, sorted; empty when no step is.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "steps",
+        "detail"
+      ]
+    },
+    "ProblemKind": {
+      "description": "What kind of problem a refusal names.",
+      "oneOf": [
+        {
+          "description": "The input could not be read, was not JSON, or did not match its format.",
+          "type": "string",
+          "const": "unreadable"
+        },
+        {
+          "description": "A plan with no steps.",
+          "type": "string",
+          "const": "no_steps"
+        },
+        {
+          "description": "A step ID or check name that does not match the name pattern.",
+          "type": "string",
+          "const": "invalid_name"
+        },
+        {
+          "description": "Two steps with one ID.",
+          "type": "string",
+          "const": "duplicate_step"
+        },
+        {
+          "description": "A step that names no check, so it could never be verified.",
+          "type": "string",
+          "const": "no_checks"
+        },
+        {
+          "description": "A prerequisite that is no step of the plan.",
+          "type": "string",
+          "const": "unknown_prerequisite"
+        },
+        {
+          "description": "Steps that are, directly or not, their own prerequisites.",
+          "type": "string",
+          "const": "cycle"
+        }
+      ]
+    }
+  }
+}
