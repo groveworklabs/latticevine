@@ -13,3 +13,13 @@ indent_style = tab
 
 [*.md]
 trim_trailing_whitespace = false
+
+# Python, formatted by ruff
+[*.py]
+indent_size = 4
+max_line_length = 88
+
+# Rust, formatted by rustfmt
+[*.rs]
+indent_size = 4
+max_line_length = 100

@@ -1,44 +1,54 @@
-<!-- scaffold:template-readme -->
-# Scaffold
+# Latticevine
 
-Scaffold is a GitHub template repository for starting a software project from a clear, well-founded direction. In a repository made from it, an AI coding agent runs a first session that turns your brief idea into a researched stack decision, a roadmap to `v1.0.0` and the project's documents, carried by one docs pull request for you to review and merge, and that sets up the repository on GitHub before opening the pull request, with issues mirroring the roadmap, branch protection and security scanning.
+Durable coding-agent workflows with verified handoffs: a LangGraph workflow that survives a killed worker, beside a Rust verifier that tells a claim from current evidence.
 
-> **Status:** rehearsed against a fake GitHub, and not yet run against live GitHub.
+> **Status:** pre-release. The product specification, stack decision and roadmap are written; `v0.1.0` is next, starting with the scaffold sub-issue. There is no code yet, and none of the capabilities below is available.
 
-## Use it
+## Why Latticevine?
 
-1. Create a repository from this template: **Use this template → Create a new repository**.
-2. Optionally, replace this README with a short brief: what you want to build, for whom, and anything you have already decided. A few lines are enough.
-3. Open an agent session in the new repository and state your idea, such as "I want to make a habit tracking app", or say "run the first session".
+A coding agent's work outlives its session. An agent finishes a database migration, starts an API change and runs out of context; its last note says "tests green", but the passing run came before its final edits. The next session either repeats the migration or trusts an API that was never finished. And when a reviewer approves a change and the worker dies just after the preview is written, the next session cannot tell whether to write it again.
 
-The agent finds its instructions through `AGENTS.md`. It asks only what your brief leaves open, then waits for you at four points: to confirm its playback of your brief, to approve the direction (Gate 1), to approve the roadmap (Gate 2), and, at the end, until you say you are satisfied with the pull request, before it removes Scaffold's own files and hands the pull request to you to merge. Approving the roadmap (Gate 2) is what authorises the agent to create the issues and change the repository's settings, and issues cannot be deleted through the API, so any made from a roadmap you later change stay for you to close. The agent hands you any step its credential is refused, with the command to run or the settings page to visit.
+Latticevine picks the feature up without the previous chat history. It records what a check proved, for which inputs, and expires that evidence when the inputs change. It keeps every side effect under a stable operation ID, so a lost response never means a second preview. It is for harness developers who want to see and measure recovery, for the agents that resume the work, and for the reviewers who approve one exact patch. It is also the one agent loop of the Grovework Labs flagship trio, beside Briarhedge's approval gateway and Twinseed's paired evaluation.
 
-## What the first session delivers
+## Architecture
 
-The full list, with how each item is checked, is in [`scaffold/DELIVERABLES.md`](scaffold/DELIVERABLES.md). In short:
+```mermaid
+flowchart LR
+    Driver["Driver: CLI, script<br>or Twinseed adapter"] --> Graph["LangGraph workflow<br>(Python)"]
+    Graph -- "versioned JSON CLI" --> Ver["Verifier<br>(Rust)"]
+    Graph -- "publish_preview" --> Tool["Bundled review stub<br>and preview tool"]
+    Graph -- "publish_preview over MCP" --> BH["Briarhedge gateway"]
+    BH -- "status" --> Ver
+    Graph --> PG[("PostgreSQL<br>checkpoints")]
+    Ver --> Ledger[("SQLite evidence ledger")]
+    Ver -- "reads, runs named checks" --> WS["Agent's checkout of<br>Parcel Desk"]
+```
 
-- a product specification, `docs/PRODUCT.md`;
-- a stack decision, `docs/adr/0001-<slug>.md`, made by comparing your idea with real projects in its domain;
-- a roadmap, `docs/ROADMAP.md`, with a `v1.0.0` milestone, one epic per phase and sub-issues on GitHub, starting with the code scaffold;
-- a product README, `AGENTS.md` with its Claude Code and Copilot entry points, `CONTRIBUTING.md`, `SECURITY.md`, a license, and issue and pull request templates;
-- workflows that check pull request conventions, scan for secrets and run CodeQL, and Dependabot for GitHub Actions;
-- a `Protect main` ruleset; merge settings that squash with the pull request title, allow no merge commits and delete merged branches; and GitHub's security features, wherever GitHub offers them to the repository;
-- one docs pull request carrying the files above, opened after the GitHub setup, with a readiness report that covers both.
+The workflow decides what happens next and checkpoints its position to PostgreSQL. The verifier is the only judge of what is verified: it inventories the agent's checkout without writing to it, runs named checks, and keeps an append-only ledger of what was checked against which inputs. Previews go through the bundled tool when Latticevine runs alone, or through Briarhedge's gateway, which asks the verifier's status command for the evidence. The data model and the guarantees are in [docs/PRODUCT.md](docs/PRODUCT.md).
 
-The session ends by removing Scaffold's own files, so none of them reach `main` when you merge.
+## Core capabilities (`v1.0.0` scope)
 
-## Requirements
+These are what `v1.0.0` will do; none exists yet.
 
-- An AI coding agent that can run commands in the repository, and open web pages for the research.
-- The GitHub CLI, `gh`, signed in with write access to the repository. The repository's default branch is `main` and its issues are turned on; the agent checks both first.
-- Python 3.11 or later, for the setup tool, which uses only the standard library.
-- A public repository, for every protection. On the GitHub Free plan, GitHub offers rulesets, secret scanning with push protection, and code scanning only to public repositories, and it offers private vulnerability reporting only to public repositories on any plan. In a private repository, the first session records each feature GitHub declines as not available, and `SECURITY.md` states each gap and what covers it.
+- **Resume without chat history:** a fresh process will find the first unfinished step, any interrupted check, and the reason any finished step needs attention again, from a handoff of at most 6 KiB.
+- **Evidence that expires:** a step will count as verified only while it holds a complete passing report for its current inputs, and any change to an input will make that evidence stale and say why.
+- **Durable human review:** the workflow will pause for a reviewer, survive a restart, and apply an approval only to the exact patch approved.
+- **One preview per approved operation:** a response lost after the preview is written will be recovered under the same operation ID, never written twice.
+- **The trio's seams:** a read-only status command answering Briarhedge's checker response, an MCP adapter for Briarhedge's gateway, a local model adapter, a versioned failed-check setting, and an attempt record for Twinseed.
+- **Published proof:** a restart matrix that interrupts every durable commit across at least 200 seeded scripted sessions, and a comparison of scoped evidence reuse with full verification.
 
-## What it will not do
+## Tech stack
 
-- Write product code, build files or language CI. They come with the first sub-issue of `v0.1.0`, once the stack is decided.
-- Merge or approve the pull request. You review it and merge it.
+Python 3.12+ with LangGraph for the workflow, checkpointed to PostgreSQL 18; a Rust verifier with a SQLite evidence ledger (rusqlite), clap, serde and schemars; Git for the workspace inventory; and the MCP Python SDK for the Briarhedge adapter. The workflow ships as a Python package that pins the verifier's wheel, built with maturin. The reasons are in [ADR-0001](docs/adr/0001-langgraph-workflow-beside-rust-verifier-with-sqlite-ledger.md).
 
-## Working on Scaffold itself
+## Documentation
 
-Read [`scaffold/dev/README.md`](scaffold/dev/README.md). The `scaffold/dev/` directory is removed at the start of every first session.
+- [Product specification](docs/PRODUCT.md)
+- [Roadmap to `v1.0.0`](docs/ROADMAP.md)
+- [Stack decision (ADR-0001)](docs/adr/0001-langgraph-workflow-beside-rust-verifier-with-sqlite-ledger.md)
+- [Agent guide](AGENTS.md)
+- [Contributing](CONTRIBUTING.md) and [security policy](SECURITY.md)
+
+## License
+
+MIT. See [LICENSE](LICENSE).
