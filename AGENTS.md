@@ -63,12 +63,13 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 
    Prevents an approval being applied to a patch that changed.
 10. **Never touch the checkout's Git state.** [G5]
-    - Every Git command runs with `GIT_INDEX_FILE` pointing at a private copy of the index, with system and global configuration off and `core.fsmonitor` off.
-    - It also runs with `GIT_OBJECT_DIRECTORY` pointing at a private object directory that reads the checkout's objects as alternates. A private index alone is not enough: `git add --intent-to-add` writes the empty blob into `.git/objects`.
+    - Every Git command runs on a private Git directory outside the checkout (`GIT_DIR`), with the checkout as its work tree (`GIT_WORK_TREE`).
+    - In it, `GIT_INDEX_FILE` points at a private copy of the index, and `GIT_OBJECT_DIRECTORY` at a private object directory that reads the checkout's objects as alternates. A private index alone is not enough: `git add --intent-to-add` writes the empty blob into `.git/objects`.
+    - Nothing else in the checkout's `.git` reaches Git: no configuration, attributes, excludes, hooks or refs. System and global configuration and `core.fsmonitor` are off too. A base is therefore given as a commit ID.
     - Diffs use `--binary --full-index --no-renames --no-ext-diff --no-textconv`.
     - Status, the handoff and the evidence bundle write no ledger event.
 
-    Prevents resume or inspection from changing the checkout. `git diff` rewrites the index even with `--no-optional-locks`.
+    Prevents resume or inspection from changing the checkout, and the checkout's `.git` from changing the patch or naming a command for inspection to run. `git diff` rewrites the index even with `--no-optional-locks`.
 11. **Repeated calls are harmless.** [G2, G5]
     - Apply an agent's edit only while the workspace digest equals the edit's expected starting digest, and route to review otherwise.
     - Every write from the workflow to the verifier or the preview store carries an ID checkpointed before the call, and a repeat returns the recorded result.

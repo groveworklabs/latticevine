@@ -79,7 +79,8 @@ def test_the_nickname_check_fails_on_the_base_and_passes_with_the_patch(
         str(pinned_clone / "fixtures" / "nickname" / "reference.patch"),
         cwd=checkout,
     )
-    inventory: list[str | Path] = ["inventory", "--config", config, "--base", "HEAD"]
+    head = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
+    inventory: list[str | Path] = ["inventory", "--config", config, "--base", head]
     inventory.append(checkout)
     before = verifier("inventory/v1", *inventory)[1]["workspace_digest"]
     status, reply = run_check(config, ledger, checkout)

@@ -314,3 +314,56 @@ def test_the_evidence_digest_follows_the_inputs_and_not_the_attempts(
 
     (checkout / "notes.md").write_text("an edit\n")
     assert status(config, ledger, checkout)["evidence_digest"] != first
+
+
+def test_the_checkouts_git_directory_changes_nothing_the_verifier_does(
+    checkout: Path, ledger: Path, tmp_path: Path
+) -> None:
+    config = configure(tmp_path, FAKES)
+    orders = "src/parcel_desk/orders.py"
+    with (checkout / orders).open("a") as file:
+        file.write("# an edit to show\n")
+    (checkout / "notes.txt").write_bytes(b"one\r\ntwo\r\n")
+
+    def patch(to: Path) -> tuple[str, bytes]:
+        inventory: list[str | Path] = ["--config", config, "--base", base(checkout)]
+        inventory += ["--patch-to", to]
+        code, reply = verifier("inventory/v1", "inventory", *inventory, checkout)
+        assert code == 0
+        return reply["patch_digest"], to.read_bytes()
+
+    digest, plain = patch(tmp_path / "plain.patch")
+    assert b"+# an edit to show" in plain
+
+    # Settings in .git, which is neither an eligible input nor in the patch:
+    # a clean filter that hides the edit and leaves a marker, a split index,
+    # line-ending conversion and another order of files in the diff.
+    marker = tmp_path / "marker"
+    original = tmp_path / "original.py"
+    original.write_bytes(git("show", f"HEAD:{orders}", cwd=checkout))
+    (checkout / ".git" / "info").mkdir(exist_ok=True)
+    (checkout / ".git" / "info" / "attributes").write_text(f"{orders} filter=hide\n")
+    order = tmp_path / "order"
+    order.write_text(f"{orders}\nnotes.txt\n")
+    settings = {
+        "filter.hide.clean": f"sh -c 'echo ran >> {marker}; cat {original}'",
+        "core.splitIndex": "true",
+        "core.autocrlf": "true",
+        "diff.orderFile": str(order),
+    }
+    for name, value in settings.items():
+        git("config", name, value, cwd=checkout)
+
+    def snapshot() -> dict[str, bytes]:
+        found = sorted((checkout / ".git").rglob("*"))
+        return {str(path): path.read_bytes() for path in found if path.is_file()}
+
+    before = snapshot()
+
+    assert patch(tmp_path / "planted.patch") == (digest, plain)
+    edits = status(config, ledger, checkout)["edits"]
+    assert {"path": orders, "change": "modified"} in edits
+    assert "orders.py" in handoff(config, ledger, checkout)
+
+    assert not marker.exists()
+    assert snapshot() == before
