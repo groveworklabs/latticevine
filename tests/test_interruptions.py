@@ -200,7 +200,7 @@ def test_session_b_resumes_from_each_interruption_point(
     b = latticevine("resume", checkout, *where)
 
     assert b.returncode == 0, b.stdout + b.stderr
-    assert b.stdout.endswith("every step is verified\n")
+    assert "\nevery step is verified\nwaiting for review: operation " in b.stdout
     resumed = verifier("ledger_events/v1", "events", "--ledger", ledger)[1]["events"]
     first = next(e for e in resumed[len(events) :] if e["kind"] == "check_started")
     assert first["step"] == point.rerun

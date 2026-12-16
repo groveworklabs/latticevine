@@ -636,6 +636,7 @@ dependencies = [
     { name = "langgraph-checkpoint-sqlite" },
     { name = "latticevine-verifier" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
@@ -656,6 +657,7 @@ requires-dist = [
     { name = "langgraph-checkpoint-sqlite", specifier = ">=3.2.0,<3.3" },
     { name = "latticevine-verifier", editable = "verifier" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<3.4" },
+    { name = "pydantic", specifier = ">=2.14,<3" },
 ]
 
 [package.metadata.requires-dev]

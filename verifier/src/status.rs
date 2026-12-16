@@ -18,7 +18,7 @@ use crate::ledger::{self, Ledger};
 use crate::messages::{
     Change, CheckFinished, CheckStarted, CheckStatus, Edit, Event, FileEntry, FileMode, Handoff,
     Next, Note, Problem, ProblemKind, Record, Staleness, State, Status, StepStatus, Verdict,
-    VerifierConfig, workspace_digest,
+    VerifierConfig, digest, workspace_digest,
 };
 
 /// How many changed files a warning names before it counts the rest.
@@ -69,6 +69,7 @@ pub fn status(
     let mut warnings = Vec::new();
     let mut states: HashMap<&str, State> = HashMap::new();
     let mut statuses = Vec::new();
+    let mut evidence = Vec::new();
     // `order` puts each step after its prerequisites.
     for id in order {
         let step = steps
@@ -80,6 +81,9 @@ pub fn status(
             .iter()
             .map(|check| judged.check(id, check, attempts.latest(id, check), &mut warnings))
             .collect();
+        for check in &step.checks {
+            evidence.push(judged.evidence(id, check, attempts.latest(id, check)));
+        }
         let state = checks
             .iter()
             .map(|check| check.state)
@@ -115,6 +119,7 @@ pub fn status(
         plan_digest.clone(),
         base,
         measured.workspace.clone(),
+        digest(json!(evidence).to_string().as_bytes()),
         next,
         statuses,
         edits,
@@ -170,6 +175,35 @@ struct Judged<'a> {
 }
 
 impl Judged<'_> {
+    /// What a check contributes to the evidence digest: its current key, and
+    /// the sorted cases of its latest report if that report is for this key.
+    fn evidence(&self, step: &str, check: &str, attempt: Option<Attempt>) -> serde_json::Value {
+        let key = self
+            .inputs
+            .config
+            .commands
+            .get(check)
+            .map(|command| self.inputs.key(self.measured, step, check, command));
+        let mut cases: Vec<(String, serde_json::Value)> = attempt
+            .and_then(|(started, _, finished)| {
+                let finished = finished?;
+                (Some(&started.key) == key.as_ref()).then(|| {
+                    let cases = finished.cases.iter();
+                    cases
+                        .map(|case| (case.id.clone(), json!(case.outcome)))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        cases.sort_by(|a, b| a.0.cmp(&b.0));
+        json!({
+            "step": step,
+            "check": check,
+            "key": key.map(|key| key.digest),
+            "cases": cases,
+        })
+    }
+
     /// A check's state from its latest attempt and the inputs now.
     fn check(
         &self,

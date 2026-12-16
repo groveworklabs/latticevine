@@ -433,6 +433,12 @@ pub struct Status {
     pub base: String,
     #[schemars(pattern(DIGEST_PATTERN))]
     pub workspace_digest: String,
+    /// The SHA-256 digest of every check's current verification key and the
+    /// sorted case IDs and outcomes of its latest report for those inputs. It
+    /// holds no time, attempt ID, log or report bytes, so a rerun on unchanged
+    /// files gives the same digest.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub evidence_digest: String,
     /// The earliest eligible step and the first of its checks to run, or
     /// none when every step is verified or none is eligible.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -458,6 +464,7 @@ impl Status {
         plan_digest: String,
         base: String,
         workspace_digest: String,
+        evidence_digest: String,
         next: Option<Next>,
         steps: Vec<StepStatus>,
         edits: Vec<Edit>,
@@ -471,6 +478,7 @@ impl Status {
             plan_digest,
             base,
             workspace_digest,
+            evidence_digest,
             next,
             steps,
             edits,

@@ -19,19 +19,22 @@ from latticevine.planner import ScriptedPlanner
 
 ROOT = Path(__file__).resolve().parent.parent
 PAUSED = ROOT / "tests" / "paused"
-NODES = {"select", "propose", "execute", "prepare", "verify", "review"}
 
 
 def threads(database: Path) -> dict[str, dict[str, Any]]:
-    """Each thread's latest checkpoint: its state, and the node it waits for."""
+    """Each thread's latest checkpoint: its state, the node it waits for, and
+    whether it waits inside that node's review interrupt."""
     found: dict[str, dict[str, Any]] = {}
     with closing(sqlite3.connect(database)) as connection:
         saver = SqliteCheckpoints(connection, serde=serializer())
-        for saved in saver.list(None):
+        # list() holds the saver's lock while it yields: read it whole first.
+        listed = [
+            saved.config["configurable"]["thread_id"] for saved in saver.list(None)
+        ]
+        for thread in dict.fromkeys(listed):
+            saved = saver.get_tuple({"configurable": {"thread_id": thread}})
+            assert saved is not None
             values = saved.checkpoint["channel_values"]
-            thread = saved.config["configurable"]["thread_id"]
-            if thread in found:
-                continue  # list gives each thread's latest checkpoint first
             # A finished thread waits for no node.
             waits = next(
                 (
@@ -41,9 +44,13 @@ def threads(database: Path) -> dict[str, dict[str, Any]]:
                 ),
                 None,
             )
+            writes = saved.pending_writes or []
             found[thread] = {
                 "version": saved.metadata.get("graph_version"),
                 "waits": waits,
+                "interrupted": any(
+                    channel == "__interrupt__" for _, channel, _ in writes
+                ),
                 "state": {
                     k: v
                     for k, v in values.items()
@@ -53,17 +60,28 @@ def threads(database: Path) -> dict[str, dict[str, Any]]:
     return found
 
 
+def label(paused: dict[str, Any]) -> str:
+    return f"{'at' if paused['interrupted'] else 'before'}-{paused['waits']}"
+
+
 CASES = [
-    pytest.param(database, thread, id=f"{database.stem}-before-{paused['waits']}")
+    pytest.param(database, thread, id=f"{database.stem}-{label(paused)}")
     for database in sorted(PAUSED.glob("graph-*.sqlite"))
     for thread, paused in threads(database).items()
 ]
 
 
-def test_every_node_has_a_thread_paused_before_it_by_this_version() -> None:
+def test_this_version_paused_a_thread_at_every_node_and_its_interrupt(
+    tmp_path: Path,
+) -> None:
     database = PAUSED / f"graph-{workflow.GRAPH_VERSION}.sqlite"
     paused = threads(database).values()
-    assert {thread["waits"] for thread in paused} == NODES
+    with closing(sqlite3.connect(tmp_path / "graph.sqlite")) as connection:
+        graph = workflow._build(SqliteCheckpoints(connection, serde=serializer()))
+        nodes = set(graph.nodes) - {"__start__"}
+    assert {label(thread) for thread in paused} == {
+        f"before-{node}" for node in nodes
+    } | {"at-await_decision"}
     assert {thread["version"] for thread in paused} == {workflow.GRAPH_VERSION}
     assert workflow.GRAPH_VERSION in workflow.RESUMABLE
 
@@ -110,8 +128,10 @@ def test_a_paused_thread_resumes_under_this_graph(
     if threads(database)[thread]["waits"] == "review":
         assert str(final["review"]).startswith("check store-nickname")
     else:
+        # Every step verified, and the proposal waits for a reviewer.
         assert final["review"] is None, final["review"]
-        assert final["step"] is None  # every step verified
+        assert final["step"] is None
+        assert workflow.waiting(final)
 
 
 def test_resume_stamps_its_own_version_and_keeps_the_threads_first(
@@ -120,13 +140,14 @@ def test_resume_stamps_its_own_version_and_keeps_the_threads_first(
     database = PAUSED / "graph-1.sqlite"
     [thread] = [t for t, p in threads(database).items() if p["waits"] == "review"]
     checkout, base, workdir, ledger = rebuild(database, thread, pinned_clone, tmp_path)
-    monkeypatch.setattr(workflow, "GRAPH_VERSION", 2)
-    monkeypatch.setattr(workflow, "RESUMABLE", frozenset({1, 2}))
+    later = workflow.GRAPH_VERSION + 1
+    monkeypatch.setattr(workflow, "GRAPH_VERSION", later)
+    monkeypatch.setattr(workflow, "RESUMABLE", workflow.RESUMABLE | {later})
 
     _, final = workflow.resume(checkout, base, workdir, ledger)
 
     resumed = threads(workdir / "checkpoints.sqlite")[thread]
-    assert resumed["version"] == 2  # the version that wrote the latest checkpoint
+    assert resumed["version"] == later  # the version that wrote the latest checkpoint
     assert final["graph_version"] == 1  # the version that started the thread
 
 
