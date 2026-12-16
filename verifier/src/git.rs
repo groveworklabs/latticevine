@@ -8,14 +8,14 @@
 //! attributes, excludes, hooks or refs. The copy of the index keeps no flag
 //! that lets Git skip a file's contents. System and global configuration and
 //! attribute files, and `core.fsmonitor`, are off, and no inherited `GIT_*`
-//! variable applies. A base is therefore named by its commit ID: no ref of the
+//! variable applies. `core.ignorecase` follows the checkout's file system. A base is therefore named by its commit ID: no ref of the
 //! checkout's is read.
 
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -31,6 +31,9 @@ pub struct Git {
     pub checkout: PathBuf,
     private: PathBuf,
     objects: PathBuf,
+    /// Whether the checkout's file system ignores case in names. Git's own
+    /// `core.ignorecase` is not read, so this is found as `git init` finds it.
+    ignore_case: bool,
 }
 
 impl Git {
@@ -63,10 +66,12 @@ impl Git {
             .create(&private)
             .map_err(failed)?;
         // From here, dropping `git` removes the private directory.
+        let ignore_case = same_file(&repository, &checkout.join(".GIT"));
         let git = Self {
             checkout,
             private,
             objects,
+            ignore_case,
         };
         let private = git.private.canonicalize().map_err(failed)?;
         if private.starts_with(&git.checkout) {
@@ -124,6 +129,7 @@ impl Git {
             index: self.private.join("index"),
             objects: self.private.join("objects"),
             alternates: &self.objects,
+            ignore_case: self.ignore_case,
         };
         run(&self.checkout, private, args, stdin)
     }
@@ -145,6 +151,15 @@ struct Private<'a> {
     index: PathBuf,
     objects: PathBuf,
     alternates: &'a Path,
+    ignore_case: bool,
+}
+
+/// Whether two paths name one file, as on a file system that ignores case.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
 }
 
 fn run(
@@ -181,6 +196,11 @@ fn run(
             "-c",
             "core.attributesFile=/dev/null",
         ])
+        .args(if private.ignore_case {
+            &["-c", "core.ignorecase=true"][..]
+        } else {
+            &[]
+        })
         .args(args)
         .current_dir(cwd)
         .stdin(if stdin.is_some() {
