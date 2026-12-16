@@ -1,6 +1,8 @@
 # The scripted planner's edits for the nickname plan, one per step, rooted at
 # the checkout's top. Each replaces `old`, which must occur exactly once in the
-# file, with `new`; an empty `old` creates a file that must not exist yet.
+# file, with `new`; an empty `old` creates a file that must not exist yet. A
+# step's repairs, made only after its check fails, would be tables named
+# `"<step>#<n>"`, in order; these edits need none.
 #
 # They follow parcel-desk's reference patch, split by step, except that the
 # storage step reads the nickname column itself, so that returning it from the

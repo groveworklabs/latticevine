@@ -8,6 +8,7 @@ from pathlib import Path
 
 from latticevine import parcel_desk, workflow
 from latticevine.checkpoints import CheckpointError
+from latticevine.planner import NICKNAME_EDITS, ScriptedPlanner
 from latticevine.verifier import VerifierError, find_verifier
 
 
@@ -88,6 +89,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     for command in (run, resume):
         command.add_argument(
+            "--edits",
+            type=Path,
+            default=NICKNAME_EDITS,
+            metavar="FILE",
+            help="the scripted planner's edits, a TOML file (default: the nickname "
+            "plan's)",
+        )
+        command.add_argument(
             "--checkpoints",
             default=os.environ.get("LATTICEVINE_CHECKPOINT_URL") or None,
             metavar="URL",
@@ -119,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.workdir,
                 args.parcel_desk,
                 args.ledger,
+                ScriptedPlanner.load(args.edits),
                 checkpoints=args.checkpoints,
             )
             return outcome(final)
@@ -129,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.base,
                 args.workdir,
                 args.ledger,
+                ScriptedPlanner.load(args.edits),
                 report=lambda handoff: print(handoff, flush=True),
                 checkpoints=args.checkpoints,
             )
