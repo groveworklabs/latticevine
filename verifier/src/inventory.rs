@@ -30,17 +30,43 @@ pub fn check_config(config: &VerifierConfig) -> Result<(), Vec<Problem>> {
     Err(vec![Problem::new(ProblemKind::Unreadable, &[], detail)])
 }
 
+/// The checkout's inventory, and, if `patch_to` names a file outside the
+/// checkout, the patch's bytes written there: exactly the bytes digested.
 pub fn inventory(
     checkout: &Path,
     base: &str,
     config: &VerifierConfig,
+    patch_to: Option<&Path>,
 ) -> Result<Inventory, Vec<Problem>> {
     check_config(config)?;
     let git = Git::open(checkout).map_err(|problem| vec![problem])?;
+    if let Some(path) = patch_to {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        // A directory that cannot be resolved is refused as if inside.
+        let inside = match parent.unwrap_or(Path::new(".")).canonicalize() {
+            Ok(directory) => directory.starts_with(&git.checkout),
+            Err(_) => true,
+        };
+        if inside {
+            let detail = format!(
+                "{} must be in an existing directory outside the checkout",
+                path.display()
+            );
+            return Err(vec![Problem::new(ProblemKind::Unreadable, &[], detail)]);
+        }
+    }
     let base = resolve(&git, base)?;
     let (files, untracked) = eligible(&git, config)?;
     add_untracked(&git, &untracked)?;
     let patch = git.run(&diff(&base, &["--binary"]), None)?;
+    if let Some(path) = patch_to {
+        fs::write(path, &patch).map_err(|error| {
+            let detail = format!("cannot write the patch to {}: {error}", path.display());
+            vec![Problem::new(ProblemKind::Unreadable, &[], detail)]
+        })?;
+    }
     Ok(Inventory::new(base, files, digest(&patch)))
 }
 

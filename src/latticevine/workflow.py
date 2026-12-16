@@ -10,7 +10,9 @@ node's checkpoint is durable before the next node's side effect.
 """
 
 import json
+import sqlite3
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,15 +30,16 @@ from pydantic import BaseModel, ConfigDict
 from latticevine import parcel_desk, preview
 from latticevine.checkpoints import connect
 from latticevine.planner import EditError, ScriptedPlanner
-from latticevine.verifier import call
+from latticevine.verifier import VerifierError, call
 
 # Bump with any change a paused thread could not continue under, and keep
 # the state and node names compatible as LangGraph's guide asks.
-GRAPH_VERSION = 2
+GRAPH_VERSION = 3
 # The versions whose threads this graph can continue: resume refuses any other.
 # tests/paused keeps a database of threads each listed version paused. Version
-# 2 added the proposal and the review interrupt; version 1's threads continue.
-RESUMABLE = frozenset({1, 2})
+# 2 added the proposal and the review interrupt, and version 3 the publish
+# node; earlier versions' threads continue.
+RESUMABLE = frozenset({1, 2, 3})
 NICKNAME_PLAN = Path(__file__).parent / "plans" / "nickname.json"
 CHECKS = ("store-nickname", "return-nickname", "show-nickname")
 # The longest a check may run, and the verifier's call around it.
@@ -75,6 +78,10 @@ class State(TypedDict):
     operation_id: NotRequired[str | None]
     # The proposal awaiting review.
     proposal: NotRequired["Proposal | None"]
+    # Added in graph version 3. The preview written for the operation.
+    preview_id: NotRequired[str | None]
+    # The operation IDs of proposals that expired before a preview was written.
+    expired: NotRequired[list[str]]
 
 
 class Proposal(TypedDict):
@@ -295,7 +302,7 @@ def await_decision(state: State) -> Command[Literal["read_decision", "await_deci
 
 def read_decision(
     state: State, runtime: Runtime[Context]
-) -> Command[Literal["await_decision", "review", "__end__"]]:
+) -> Command[Literal["await_decision", "review", "publish"]]:
     """Take the outcome from the preview tool's store, never from the notice.
     A rejection of the operation is final; an approval counts only for the
     proposal's exact patch; with neither, the thread waits again."""
@@ -312,8 +319,54 @@ def read_decision(
             f"{found['reviewer']} at {found['decided_at']}: a rejection is final"
         )
         return Command(goto="review", update={"review": reason})
-    # Approved for this patch: issue #16 writes the preview here.
-    return Command(goto="__end__")
+    return Command(goto="publish")
+
+
+def publish(
+    state: State, runtime: Runtime[Context]
+) -> Command[Literal["select", "review", "__end__"]]:
+    """Deliver publish_preview under the checkpointed operation ID; the
+    preview tool decides by its dispatch rule. A written preview's ID comes
+    back, also to a retry after a lost response. An expired proposal goes back
+    to verification, and a new proposal gets a new operation. A refusal, or no
+    answer at all, goes to review: never a retry under a new operation ID."""
+    context = runtime.context
+    proposal = state.get("proposal")
+    assert proposal is not None
+    operation = proposal["operation_id"]
+
+    def current() -> preview.Current:
+        args: list[str | Path] = ["--config", context.config, "--base", state["base"]]
+        with tempfile.TemporaryDirectory() as scratch:
+            copy = Path(scratch) / "patch"
+            patch = call(
+                "inventory/v1", "inventory", *args, "--patch-to", copy, context.checkout
+            )
+            args += [*context.ledger_args(), context.checkout]
+            status = call("status/v1", "status", *args, timeout=CHECK_TIMEOUT)
+            verified = all(step["state"] == "verified" for step in status["steps"])
+            return preview.Current(verified, patch["patch_digest"], copy.read_bytes())
+
+    try:
+        outcome = preview.publish(
+            context.store,
+            operation,
+            proposal["patch_digest"],
+            proposal["evidence_digest"],
+            current,
+        )
+    except (VerifierError, preview.PreviewError, sqlite3.Error) as error:
+        reason = f"publish_preview for operation {operation} gave no answer: {error}"
+        return Command(goto="review", update={"review": reason})
+    match outcome:
+        case preview.Published(preview_id):
+            return Command(goto="__end__", update={"preview_id": preview_id})
+        case preview.Expired():
+            expired = [*(state.get("expired") or []), operation]
+            update = {"proposal": None, "operation_id": None, "expired": expired}
+            return Command(goto="select", update=update)
+        case preview.Refused(reason):
+            return Command(goto="review", update={"review": reason})
 
 
 def waiting(final: State) -> bool:
@@ -347,6 +400,7 @@ def _build(
     graph.add_node("persist_proposal", persist_proposal)
     graph.add_node("await_decision", await_decision)
     graph.add_node("read_decision", read_decision)
+    graph.add_node("publish", publish)
     graph.add_edge(START, "select")
     graph.add_edge("mint_operation", "persist_proposal")
     graph.add_edge("persist_proposal", "await_decision")
@@ -405,6 +459,8 @@ def initial(thread_id: str, plan_digest: str, base: str) -> State:
         "failures": {},
         "operation_id": None,
         "proposal": None,
+        "preview_id": None,
+        "expired": [],
     }
 
 

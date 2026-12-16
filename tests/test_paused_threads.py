@@ -6,14 +6,15 @@ import ast
 import json
 import shutil
 import sqlite3
+import tempfile
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
-from verifier_replies import accept
+from verifier_replies import accept, fake
 
-from latticevine import parcel_desk, workflow
+from latticevine import parcel_desk, preview, workflow
 from latticevine.checkpoints import SqliteCheckpoints, serializer
 from latticevine.planner import ScriptedPlanner
 
@@ -25,6 +26,17 @@ def threads(database: Path) -> dict[str, dict[str, Any]]:
     """Each thread's latest checkpoint: its state, the node it waits for, and
     whether it waits inside that node's review interrupt."""
     found: dict[str, dict[str, Any]] = {}
+    # A copy: the saver sets itself up on first use, which must never touch a
+    # kept database.
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch) / database.name
+        shutil.copy(database, copy)
+        return _threads(copy, found)
+
+
+def _threads(
+    database: Path, found: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
     with closing(sqlite3.connect(database)) as connection:
         saver = SqliteCheckpoints(connection, serde=serializer())
         # list() holds the saver's lock while it yields: read it whole first.
@@ -91,8 +103,12 @@ def rebuild(
 ) -> tuple[Path, str, Path, Path]:
     """The paused thread's checkout, working directory and ledger, as they
     stood: the pinned base with the thread's applied edits, its checkpoints,
-    and its plan accepted under its own thread ID."""
-    state = threads(database)[thread]["state"]
+    its approval if it waits to publish, and its plan accepted under its own
+    thread ID. Its checks are stand-ins that pass at once: what these tests
+    prove is that this graph continues the thread, and tests elsewhere run the
+    real checks."""
+    paused = threads(database)[thread]
+    state = paused["state"]
     checkout, workdir, ledger = root / "app", root / "work", root / "ledger"
     base = parcel_desk.checkout(clone, checkout)
     assert base == state["base"], "the pin's base commit must not change"
@@ -101,7 +117,18 @@ def rebuild(
         planner.apply(name, checkout)
     workdir.mkdir()
     shutil.copy(database, workdir / "checkpoints.sqlite")
-    (workdir / "verifier.json").write_text(json.dumps(workflow.nickname_config(clone)))
+    stand_ins = {check: fake("pass") for check in workflow.CHECKS}
+    config = workflow.nickname_config(clone) | {"commands": stand_ins}
+    (workdir / "verifier.json").write_text(json.dumps(config))
+    if paused["waits"] == "publish":
+        proposal = state["proposal"]
+        preview.record_decision(
+            workdir / "previews.sqlite",
+            proposal["operation_id"],
+            proposal["patch_digest"],
+            "approve",
+            "the test",
+        )
     accept(ledger, workflow.NICKNAME_PLAN, thread_id=thread)
     return checkout, base, workdir, ledger
 
