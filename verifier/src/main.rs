@@ -9,6 +9,7 @@ mod inventory;
 mod ledger;
 mod messages;
 mod plan;
+mod status;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,8 +21,9 @@ use serde::de::DeserializeOwned;
 
 use ledger::Ledger;
 use messages::{
-    LedgerEvents, Plan, PlanAccepted, Problem, ProblemKind, Record, Refusal, VerifierConfig,
-    VerifierVersion, digest,
+    Handoff, LedgerEvents, NOTE_LIMIT, Note, PATH_LIMIT, PATHS_LIMIT, Plan, PlanAccepted, Problem,
+    ProblemKind, ProgressSaved, QUESTION_LIMIT, Record, Refusal, VerifierConfig, VerifierVersion,
+    digest,
 };
 
 #[derive(Parser)]
@@ -79,6 +81,39 @@ enum Command {
         /// The checkout's top directory.
         checkout: PathBuf,
     },
+    /// Save an agent's progress note in the ledger: answer
+    /// `progress_saved/v1`. A note is a claim: it never changes a step's state.
+    SaveProgress {
+        #[command(flatten)]
+        request: Request,
+        #[command(flatten)]
+        ledger: LedgerArgs,
+        /// The step the note is about.
+        #[arg(long)]
+        step: Option<String>,
+        /// The note, at most 1,024 bytes.
+        #[arg(long)]
+        note: String,
+        /// A path the note concerns; repeat for each, at most 16.
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        /// A question left unresolved, at most 512 bytes.
+        #[arg(long)]
+        question: Option<String>,
+    },
+    /// Answer `status/v1`: each step's state and eligibility, why any
+    /// evidence is stale, the next check and the current edits. It writes
+    /// nothing.
+    Status {
+        #[command(flatten)]
+        inspect: Inspect,
+    },
+    /// Answer `handoff/v1`: the status as Markdown of at most 6 KiB for the
+    /// next session. It writes nothing.
+    Handoff {
+        #[command(flatten)]
+        inspect: Inspect,
+    },
     /// Inventory a checkout without writing to it: answer `inventory/v1`
     /// with the per-file manifest of its eligible inputs, their workspace
     /// digest, and the digest of its patch against the base commit.
@@ -112,6 +147,36 @@ struct LedgerArgs {
     /// A checkout, whose ledger is found under `$LATTICEVINE_LEDGER_DIR`.
     #[arg(long)]
     checkout: Option<PathBuf>,
+}
+
+/// What the read-only status and handoff read.
+#[derive(Args)]
+struct Inspect {
+    /// The verifier's `verifier_config/v1` file, as the checks ran with it.
+    #[arg(long)]
+    config: PathBuf,
+    /// The base commit the current edits are measured from.
+    #[arg(long)]
+    base: String,
+    /// The ledger's directory; by default, the checkout's ledger under
+    /// `$LATTICEVINE_LEDGER_DIR`.
+    #[arg(long)]
+    ledger: Option<PathBuf>,
+    /// The checkout's top directory.
+    checkout: PathBuf,
+}
+
+impl Inspect {
+    fn status(&self) -> Result<(messages::Status, PathBuf), Vec<Problem>> {
+        let config = read::<VerifierConfig>(&self.config, VerifierConfig::MARKER)?;
+        inventory::check_config(&config)?;
+        let directory = match &self.ledger {
+            Some(directory) => directory.clone(),
+            None => ledger::found(&self.checkout)?,
+        };
+        let status = status::status(&config, &self.base, &directory, &self.checkout)?;
+        Ok((status, directory))
+    }
 }
 
 impl LedgerArgs {
@@ -162,6 +227,36 @@ fn main() -> ExitCode {
                 )
             })
             .map(|attempt| json(&attempt)),
+        Command::SaveProgress {
+            request,
+            ledger,
+            step,
+            note,
+            paths,
+            question,
+        } => {
+            let note = Note {
+                step,
+                note,
+                paths,
+                question,
+            };
+            save_progress(&request, &ledger, note).map(|saved| json(&saved))
+        }
+        Command::Status { inspect } => inspect.status().map(|(status, _)| json(&status)),
+        Command::Handoff { inspect } => inspect.status().map(|(status, directory)| {
+            let full = [
+                "latticevine-verifier status --config".to_owned(),
+                quote(&inspect.config.to_string_lossy()),
+                "--base".to_owned(),
+                status.base.clone(),
+                "--ledger".to_owned(),
+                quote(&directory.to_string_lossy()),
+                quote(&inspect.checkout.to_string_lossy()),
+            ]
+            .join(" ");
+            json(&Handoff::new(status::handoff(&status, &full)))
+        }),
         Command::Inventory {
             config,
             base,
@@ -203,6 +298,7 @@ fn accept_plan(
     );
     let record = Record::PlanAccepted {
         thread_id,
+        goal: plan.goal.clone(),
         plan_digest: accepted.plan_digest,
         order: accepted.order,
         steps: plan::canonical(&plan).steps,
@@ -217,6 +313,77 @@ fn accept_plan(
         return Err(vec![Problem::new(ProblemKind::LedgerFailed, &[], detail)]);
     };
     Ok(PlanAccepted::new(plan_digest, order))
+}
+
+/// Records an agent's progress note, or answers what a repeat recorded.
+fn save_progress(
+    request: &Request,
+    ledger: &LedgerArgs,
+    note: Note,
+) -> Result<ProgressSaved, Vec<Problem>> {
+    let mut problems = Vec::new();
+    let mut too_long = |what: &str, limit: usize| {
+        let detail = format!("the {what} is longer than {limit} bytes");
+        problems.push(Problem::new(ProblemKind::TooLong, &[], detail));
+    };
+    if note.note.len() > NOTE_LIMIT {
+        too_long("note", NOTE_LIMIT);
+    }
+    if note
+        .question
+        .as_ref()
+        .is_some_and(|q| q.len() > QUESTION_LIMIT)
+    {
+        too_long("question", QUESTION_LIMIT);
+    }
+    if note.paths.len() > PATHS_LIMIT {
+        let detail = format!("a note names at most {PATHS_LIMIT} paths");
+        problems.push(Problem::new(ProblemKind::TooLong, &[], detail));
+    }
+    if note.paths.iter().any(|path| path.len() > PATH_LIMIT) {
+        let detail = format!("a path is longer than {PATH_LIMIT} bytes");
+        problems.push(Problem::new(ProblemKind::TooLong, &[], detail));
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let mut ledger = Ledger::open(&ledger.directory()?)?;
+    if let Some(step) = &note.step {
+        let Some(Record::PlanAccepted { steps, .. }) = ledger.plan()? else {
+            let detail = "the ledger holds no accepted plan".to_owned();
+            return Err(vec![Problem::new(ProblemKind::NoPlan, &[], detail)]);
+        };
+        if !steps.iter().any(|planned| &planned.id == step) {
+            let detail = format!("the plan has no step {step:?}");
+            return Err(vec![Problem::new(
+                ProblemKind::UnknownStep,
+                &[step],
+                detail,
+            )]);
+        }
+    }
+    let asked = serde_json::json!({"command": "save-progress", "note": note});
+    let request_digest = digest(asked.to_string().as_bytes());
+    let Record::ProgressSaved(note) = ledger.record(
+        &request.request_id,
+        &request_digest,
+        Record::ProgressSaved(note),
+    )?
+    else {
+        let detail = format!("request {} recorded no note", request.request_id);
+        return Err(vec![Problem::new(ProblemKind::LedgerFailed, &[], detail)]);
+    };
+    Ok(ProgressSaved::new(note))
+}
+
+/// A path as a shell word: quoted unless it is plainly safe.
+fn quote(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-:@%+=,".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 /// Parses a UUID in its canonical lowercase form, as `messages::UUID_PATTERN`.

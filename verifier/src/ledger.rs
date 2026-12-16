@@ -63,6 +63,21 @@ pub fn found(checkout: &Path) -> Result<PathBuf, Problem> {
     Ok(root.join(name.trim_start_matches("sha256:")))
 }
 
+/// Whether a check or a write command holds the lock in `directory`. It only
+/// tries a shared lock on the lock file, opened read-only, and lets it go.
+pub fn lock_held(directory: &Path) -> Result<bool, Problem> {
+    let lock = match File::open(directory.join(LOCK)) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(failed(format!("cannot open the lock: {error}"))),
+    };
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(failed(format!("cannot test the lock: {error}"))),
+    }
+}
+
 pub struct Ledger {
     /// The ledger's directory: the database, the lock and the attempts.
     pub directory: PathBuf,
@@ -340,6 +355,7 @@ mod tests {
     fn plan_accepted(thread_id: &str) -> Record {
         Record::PlanAccepted {
             thread_id: thread_id.into(),
+            goal: None,
             plan_digest: format!("sha256:{}", "0".repeat(64)),
             order: vec!["a".into()],
             steps: vec![],

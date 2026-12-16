@@ -11,6 +11,15 @@ use sha2::{Digest, Sha256};
 /// A step ID or a check's name: lowercase letters and digits, in words joined
 /// by single hyphens.
 pub const NAME_PATTERN: &str = "^[a-z0-9]+(-[a-z0-9]+)*$";
+/// The longest goal a plan may state, in bytes.
+pub const GOAL_LIMIT: usize = 500;
+/// The longest progress note, in bytes.
+pub const NOTE_LIMIT: usize = 1024;
+/// The longest unresolved question a progress note may carry, in bytes.
+pub const QUESTION_LIMIT: usize = 512;
+/// The most paths a progress note may name, and the longest each may be.
+pub const PATHS_LIMIT: usize = 16;
+pub const PATH_LIMIT: usize = 256;
 /// A SHA-256 digest, as the shared contract writes every digest.
 pub const DIGEST_PATTERN: &str = "^sha256:[0-9a-f]{64}$";
 /// A UUID in its canonical lowercase form, as request and thread IDs are written.
@@ -55,6 +64,10 @@ pub struct Plan {
     /// The message marker.
     #[schemars(extend("const" = Plan::MARKER))]
     pub message: String,
+    /// What the feature is for, in a sentence or two: the handoff's goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 500))]
+    pub goal: Option<String>,
     /// The steps, in any order: the verifier orders them by their
     /// prerequisites, and the order in the file changes neither that order nor
     /// the plan's digest.
@@ -272,20 +285,20 @@ pub fn workspace_digest(files: &[FileEntry]) -> String {
 }
 
 /// One eligible file.
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FileEntry {
     /// The path from the checkout's root, with `/` between its parts.
     pub path: String,
     pub mode: FileMode,
     /// The SHA-256 digest of the file's bytes, or of a link's target; absent
     /// for a deleted file.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(pattern(DIGEST_PATTERN))]
     pub digest: Option<String>,
 }
 
 /// A file's kind, as Git records it.
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FileMode {
     /// A regular file (Git's 100644).
@@ -344,6 +357,8 @@ pub enum Record {
         /// The thread the plan is for: one feature in one checkout.
         #[schemars(pattern(UUID_PATTERN))]
         thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<String>,
         #[schemars(pattern(DIGEST_PATTERN))]
         plan_digest: String,
         /// Every step ID once, each after its prerequisites.
@@ -356,6 +371,227 @@ pub enum Record {
     CheckStarted(CheckStarted),
     /// A check that ran, with its report judged and its key recomputed.
     CheckFinished(CheckFinished),
+    /// An agent's note: its claim, never evidence.
+    ProgressSaved(Note),
+}
+
+/// A progress note an agent saved: what it believes, carried as its claim
+/// apart from verified results. It never changes a step's state.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Note {
+    /// The step the note is about, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(pattern(NAME_PATTERN))]
+    pub step: Option<String>,
+    #[schemars(length(max = 1024))]
+    pub note: String,
+    /// Paths from the checkout's top that the note concerns.
+    #[schemars(length(max = 16), inner(length(max = 256)))]
+    pub paths: Vec<String>,
+    /// A question the agent left unresolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 512))]
+    pub question: Option<String>,
+}
+
+/// The reply to `save-progress`: the note as recorded.
+#[derive(Serialize, JsonSchema)]
+pub struct ProgressSaved {
+    /// The message marker.
+    #[schemars(extend("const" = ProgressSaved::MARKER))]
+    message: &'static str,
+    #[serde(flatten)]
+    pub note: Note,
+}
+
+impl ProgressSaved {
+    pub const MARKER: &str = "progress_saved/v1";
+
+    pub fn new(note: Note) -> Self {
+        Self {
+            message: Self::MARKER,
+            note,
+        }
+    }
+}
+
+/// The reply to `status`: each step's state and eligibility from the ledger
+/// and the checkout as they are now. It writes nothing.
+#[derive(Serialize, JsonSchema)]
+pub struct Status {
+    /// The message marker.
+    #[schemars(extend("const" = Status::MARKER))]
+    message: &'static str,
+    #[schemars(pattern(UUID_PATTERN))]
+    pub thread_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub plan_digest: String,
+    /// The base commit's full ID.
+    #[schemars(pattern("^[0-9a-f]{40}$"))]
+    pub base: String,
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub workspace_digest: String,
+    /// The earliest eligible step and the first of its checks to run, or
+    /// none when every step is verified or none is eligible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<Next>,
+    /// Every step, in plan order.
+    pub steps: Vec<StepStatus>,
+    /// The eligible files that differ from the base commit.
+    pub edits: Vec<Edit>,
+    /// The latest progress note: a claim, not a verified result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claim: Option<Note>,
+    /// What needs attention, in words.
+    pub warnings: Vec<String>,
+}
+
+impl Status {
+    pub const MARKER: &str = "status/v1";
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        thread_id: String,
+        goal: Option<String>,
+        plan_digest: String,
+        base: String,
+        workspace_digest: String,
+        next: Option<Next>,
+        steps: Vec<StepStatus>,
+        edits: Vec<Edit>,
+        claim: Option<Note>,
+        warnings: Vec<String>,
+    ) -> Self {
+        Self {
+            message: Self::MARKER,
+            thread_id,
+            goal,
+            plan_digest,
+            base,
+            workspace_digest,
+            next,
+            steps,
+            edits,
+            claim,
+            warnings,
+        }
+    }
+}
+
+/// The next thing to do: a step and one of its checks.
+#[derive(Clone, Serialize, JsonSchema)]
+pub struct Next {
+    #[schemars(pattern(NAME_PATTERN))]
+    pub step: String,
+    #[schemars(pattern(NAME_PATTERN))]
+    pub check: String,
+}
+
+/// A step's state from its own evidence, and whether it can run now.
+#[derive(Serialize, JsonSchema)]
+pub struct StepStatus {
+    #[schemars(pattern(NAME_PATTERN))]
+    pub step: String,
+    /// The most serious of its checks' states.
+    pub state: State,
+    /// Its prerequisites that are not verified: it is eligible when there
+    /// are none and it is not verified itself.
+    pub blocked_by: Vec<String>,
+    pub eligible: bool,
+    pub checks: Vec<CheckStatus>,
+}
+
+/// A check's state, from its latest attempt.
+#[derive(Serialize, JsonSchema)]
+pub struct CheckStatus {
+    #[schemars(pattern(NAME_PATTERN))]
+    pub check: String,
+    pub state: State,
+    /// The latest attempt, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(pattern(UUID_PATTERN))]
+    pub attempt_id: Option<String>,
+    /// When its latest attempt started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    /// Why its latest attempt was inconclusive.
+    pub reasons: Vec<Reason>,
+    /// What changed since its latest attempt started, when it is stale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale: Option<Staleness>,
+}
+
+/// A step's or a check's state, most serious first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Its latest complete report, for the current inputs, fails.
+    Failed,
+    /// It started and has not finished, and its processes hold the lock.
+    Running,
+    /// It started and never finished, and nothing holds the lock.
+    Interrupted,
+    /// Its latest attempt, for the current inputs, was inconclusive.
+    Inconclusive,
+    /// An input changed since its latest attempt started.
+    Stale,
+    /// It has never run, or the registry lacks it.
+    Missing,
+    /// Its latest complete report passes for the current inputs.
+    Verified,
+}
+
+/// What made evidence stale: the key's ingredients and the files that changed.
+#[derive(Serialize, JsonSchema)]
+pub struct Staleness {
+    /// The names of the ingredients whose digests changed, such as `workspace`.
+    pub ingredients: Vec<String>,
+    /// The files that changed since the attempt's manifest; absent when the
+    /// manifest is missing or no longer matches its recorded digest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<Edit>>,
+}
+
+/// A file that changed.
+#[derive(Clone, Serialize, JsonSchema)]
+pub struct Edit {
+    pub path: String,
+    pub change: Change,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Added,
+    Modified,
+    Deleted,
+}
+
+/// The reply to `handoff`: Markdown of at most 6 KiB for the next session,
+/// rendered from the ledger and the checkout alone. It writes nothing.
+#[derive(Serialize, JsonSchema)]
+pub struct Handoff {
+    /// The message marker.
+    #[schemars(extend("const" = Handoff::MARKER))]
+    message: &'static str,
+    /// The handoff, at most 6,144 bytes of UTF-8.
+    #[schemars(length(max = 6144))]
+    pub markdown: String,
+}
+
+impl Handoff {
+    pub const MARKER: &str = "handoff/v1";
+    /// The most bytes a handoff may take.
+    pub const LIMIT: usize = 6 * 1024;
+
+    pub fn new(markdown: String) -> Self {
+        Self {
+            message: Self::MARKER,
+            markdown,
+        }
+    }
 }
 
 /// A check's start: its attempt, and the verification key of its inputs.
@@ -571,6 +807,8 @@ pub enum ProblemKind {
     UnknownStep,
     /// A check that the step does not name, or that the registry lacks.
     UnknownCheck,
+    /// A goal, note, question or path longer than its limit.
+    TooLong,
 }
 
 #[cfg(test)]
@@ -583,8 +821,8 @@ mod tests {
     use schemars::schema_for;
 
     use super::{
-        CheckAttempt, Inventory, LedgerEvents, Plan, PlanAccepted, Refusal, VerifierConfig,
-        VerifierVersion,
+        CheckAttempt, Handoff, Inventory, LedgerEvents, Plan, PlanAccepted, ProgressSaved, Refusal,
+        Status, VerifierConfig, VerifierVersion,
     };
 
     /// Regenerates each schema and fails if the committed file differs, or if
@@ -605,6 +843,9 @@ mod tests {
             (Inventory::MARKER, schema_for!(Inventory)),
             (LedgerEvents::MARKER, schema_for!(LedgerEvents)),
             (CheckAttempt::MARKER, schema_for!(CheckAttempt)),
+            (ProgressSaved::MARKER, schema_for!(ProgressSaved)),
+            (Status::MARKER, schema_for!(Status)),
+            (Handoff::MARKER, schema_for!(Handoff)),
         ];
         for (marker, schema) in messages {
             // "verifier_version/v1" is kept as "verifier_version.v1.json".

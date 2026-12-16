@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProgressSaved",
+  "description": "The reply to `save-progress`: the note as recorded.",
+  "type": "object",
+  "properties": {
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "progress_saved/v1"
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "paths": {
+      "description": "Paths from the checkout's top that the note concerns.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "maxItems": 16
+    },
+    "question": {
+      "description": "A question the agent left unresolved.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 512
+    },
+    "step": {
+      "description": "The step the note is about, if any.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    }
+  },
+  "required": [
+    "message",
+    "note",
+    "paths"
+  ]
+}

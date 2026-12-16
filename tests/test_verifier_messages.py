@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NICKNAME_PLAN = ROOT / "src" / "latticevine" / "plans" / "nickname.json"
 # Pinned: a change here means every recorded plan digest changes too.
 NICKNAME_DIGEST = (
-    "sha256:2c41530144cc7da1f880ac94556da899ff078c097c7e11da8bd75675a0dc89bd"
+    "sha256:7d9aa045f55e7a748755f867581276c8caf689b3cbfcd4d5402fb224ec4f2a66"
 )
 
 

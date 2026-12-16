@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::messages::{Plan, PlanAccepted, Problem, ProblemKind, digest};
+use crate::messages::{GOAL_LIMIT, Plan, PlanAccepted, Problem, ProblemKind, digest};
 use petgraph::algo::{tarjan_scc, toposort};
 use petgraph::graph::DiGraph;
 
@@ -30,6 +30,14 @@ pub fn accept(plan: &Plan) -> Result<PlanAccepted, Vec<Problem>> {
     let canonical = canonical(plan);
 
     let mut problems = Vec::new();
+    if plan
+        .goal
+        .as_ref()
+        .is_some_and(|goal| goal.len() > GOAL_LIMIT)
+    {
+        let detail = format!("the goal is longer than {GOAL_LIMIT} bytes");
+        problems.push(Problem::new(TooLong, &[], detail));
+    }
     let mut graph = DiGraph::<&str, ()>::new();
     let mut nodes = BTreeMap::new();
     for step in &canonical.steps {

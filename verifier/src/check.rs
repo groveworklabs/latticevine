@@ -4,7 +4,7 @@
 //! its finish judges the JUnit report and the verification key recomputed
 //! after the run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -24,14 +24,14 @@ use crate::git::Git;
 use crate::inventory;
 use crate::ledger::Ledger;
 use crate::messages::{
-    AttemptState, Case, CheckAttempt, CheckCommand, CheckFinished, CheckStarted, Ingredients,
-    Outcome, Problem, ProblemKind, Reason, Record, Verdict, VerificationKey, VerifierConfig,
-    digest, workspace_digest,
+    AttemptState, Case, CheckAttempt, CheckCommand, CheckFinished, CheckStarted, FileEntry,
+    Ingredients, Outcome, Problem, ProblemKind, Reason, Record, Verdict, VerificationKey,
+    VerifierConfig, digest, workspace_digest,
 };
 
 const REPORT: &str = "report.xml";
 const LOG: &str = "log";
-const MANIFEST: &str = "manifest.json";
+pub const MANIFEST: &str = "manifest.json";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Runs `check` for `step` under a request, or answers the attempt a repeat
@@ -89,17 +89,9 @@ pub fn run_check(
     };
 
     let git = Git::open(checkout)?;
-    let inputs = Inputs {
-        git: &git,
-        config,
-        environment: environment(config),
-        plan_digest: &plan_digest,
-        step,
-        check,
-        command,
-    };
-    let (files, _) = inventory::eligible(&git, config)?;
-    let before = inputs.key(workspace_digest(&files))?;
+    let inputs = Inputs::new(&git, config, &plan_digest);
+    let measured = inputs.measure()?;
+    let before = inputs.key(&measured, step, check, command);
 
     let failed = |what: &str, error: io::Error| {
         let detail = format!("cannot {what} in {}: {error}", directory.display());
@@ -113,7 +105,7 @@ pub fn run_check(
         .recursive(true)
         .create(&attempts)
         .and_then(|()| fs::DirBuilder::new().mode(0o700).create(&attempt))
-        .and_then(|()| fs::write(attempt.join(MANIFEST), json!(files).to_string()))
+        .and_then(|()| fs::write(attempt.join(MANIFEST), json!(measured.files).to_string()))
         .map_err(|error| failed("create the attempt directory", error))?;
     let log = File::create(attempt.join(LOG)).map_err(|error| failed("create the log", error))?;
     let lock = ledger
@@ -134,10 +126,9 @@ pub fn run_check(
 
     // From here a failure leaves a start without a finish: the attempt then
     // reads as interrupted, never as a pass or a failure.
-    let run =
-        execute(&inputs, &attempt, log, lock).map_err(|error| failed("run the check", error))?;
-    let (files, _) = inventory::eligible(&git, config)?;
-    let after = inputs.key(workspace_digest(&files))?;
+    let run = execute(&inputs, command, &attempt, log, lock)
+        .map_err(|error| failed("run the check", error))?;
+    let after = inputs.key(&inputs.measure()?, step, check, command);
     let finished = judge(command, &run, &attempt, &started, after)
         .map_err(|error| failed("read the attempt", error))?;
     ledger.append(
@@ -159,7 +150,7 @@ fn attempt(records: Vec<Record>, unfinished: AttemptState) -> Option<CheckAttemp
         match record {
             Record::CheckStarted(record) => started = Some(record),
             Record::CheckFinished(record) => finished = Some(record),
-            Record::PlanAccepted { .. } => {}
+            Record::PlanAccepted { .. } | Record::ProgressSaved(_) => {}
         }
     }
     let state = match finished {
@@ -169,24 +160,45 @@ fn attempt(records: Vec<Record>, unfinished: AttemptState) -> Option<CheckAttemp
     Some(CheckAttempt::new(state, started?, finished))
 }
 
-/// Everything a check's verification key covers, but the workspace.
-struct Inputs<'a> {
-    git: &'a Git,
-    config: &'a VerifierConfig,
+/// What every check's verification key covers besides its step and command:
+/// the checkout, the configuration and the accepted plan.
+pub struct Inputs<'a> {
+    pub git: &'a Git,
+    pub config: &'a VerifierConfig,
     environment: BTreeMap<String, Option<OsString>>,
     plan_digest: &'a str,
-    step: &'a str,
-    check: &'a str,
-    command: &'a CheckCommand,
 }
 
-impl Inputs<'_> {
-    fn key(&self, workspace: String) -> Result<VerificationKey, Problem> {
-        let mut configuration = json!(self.config);
-        configuration
-            .as_object_mut()
-            .expect("a configuration is an object")
-            .remove("commands");
+/// The inputs as measured at one moment.
+pub struct Measured {
+    /// The per-file manifest of the eligible files.
+    pub files: Vec<FileEntry>,
+    /// Which of them are untracked.
+    pub untracked: BTreeSet<String>,
+    pub workspace: String,
+    toolchain: String,
+    lockfile: String,
+}
+
+impl<'a> Inputs<'a> {
+    pub fn new(git: &'a Git, config: &'a VerifierConfig, plan_digest: &'a str) -> Self {
+        let environment = config
+            .environment
+            .iter()
+            .map(|name| (name.clone(), env::var_os(name)))
+            .collect();
+        Self {
+            git,
+            config,
+            environment,
+            plan_digest,
+        }
+    }
+
+    /// Measures what can change between two moments: the eligible files,
+    /// the lockfile and the toolchain.
+    pub fn measure(&self) -> Result<Measured, Vec<Problem>> {
+        let (files, untracked) = inventory::eligible(self.git, self.config)?;
         let lockfile = self.config.lockfile.as_ref().map(|path| {
             match fs::read(self.git.checkout.join(path)) {
                 Ok(bytes) => json!(digest(&bytes)),
@@ -194,27 +206,48 @@ impl Inputs<'_> {
                 Err(error) => json!(format!("unreadable: {error}")),
             }
         });
+        Ok(Measured {
+            workspace: workspace_digest(&files),
+            files,
+            untracked,
+            toolchain: self.toolchain()?,
+            lockfile: of(json!({"path": self.config.lockfile, "digest": lockfile})),
+        })
+    }
+
+    /// The verification key of a step's check over measured inputs.
+    pub fn key(
+        &self,
+        measured: &Measured,
+        step: &str,
+        check: &str,
+        command: &CheckCommand,
+    ) -> VerificationKey {
+        let mut configuration = json!(self.config);
+        configuration
+            .as_object_mut()
+            .expect("a configuration is an object")
+            .remove("commands");
         let environment: BTreeMap<&String, Option<String>> = self
             .environment
             .iter()
             .map(|(name, value)| (name, value.as_ref().map(|v| v.to_string_lossy().into())))
             .collect();
-        let of = |value: Value| digest(value.to_string().as_bytes());
         let ingredients = Ingredients {
             plan: self.plan_digest.to_owned(),
-            step: digest(self.step.as_bytes()),
-            command: of(json!({"name": self.check, "entry": self.command})),
-            toolchain: self.toolchain()?,
-            lockfile: of(json!({"path": self.config.lockfile, "digest": lockfile})),
+            step: digest(step.as_bytes()),
+            command: of(json!({"name": check, "entry": command})),
+            toolchain: measured.toolchain.clone(),
+            lockfile: measured.lockfile.clone(),
             parcel_desk: of(json!(self.config.parcel_desk)),
             configuration: of(configuration),
             environment: of(json!(environment)),
-            workspace,
+            workspace: measured.workspace.clone(),
         };
-        Ok(VerificationKey {
+        VerificationKey {
             digest: of(json!(ingredients)),
             ingredients,
-        })
+        }
     }
 
     /// The verifier's version, `git --version`, and each configured
@@ -262,13 +295,9 @@ impl Inputs<'_> {
     }
 }
 
-/// Each declared variable with the verifier's value, or none if it is unset.
-fn environment(config: &VerifierConfig) -> BTreeMap<String, Option<OsString>> {
-    config
-        .environment
-        .iter()
-        .map(|name| (name.clone(), env::var_os(name)))
-        .collect()
+/// The digest of a JSON value's text.
+fn of(value: Value) -> String {
+    digest(value.to_string().as_bytes())
 }
 
 /// What a check sees: the declared variables that are set, and settings that
@@ -295,12 +324,17 @@ struct Run {
 
 /// Runs the check in its own process group, from the attempt directory,
 /// logging its output there.
-fn execute(inputs: &Inputs, attempt: &Path, mut log: File, lock: File) -> io::Result<Run> {
+fn execute(
+    inputs: &Inputs,
+    command: &CheckCommand,
+    attempt: &Path,
+    mut log: File,
+    lock: File,
+) -> io::Result<Run> {
     let checkout = inputs.git.checkout.to_string_lossy();
     let report = attempt.join(REPORT);
     let report = report.to_string_lossy();
-    let argv: Vec<String> = inputs
-        .command
+    let argv: Vec<String> = command
         .argv
         .iter()
         .map(|arg| {
@@ -335,7 +369,7 @@ fn execute(inputs: &Inputs, attempt: &Path, mut log: File, lock: File) -> io::Re
             });
         }
     };
-    let timeout = Duration::from_secs(inputs.command.timeout_seconds);
+    let timeout = Duration::from_secs(command.timeout_seconds);
     let status = wait(&mut child, timeout)?;
     Ok(Run {
         exit_status: status.and_then(|status| status.code()),

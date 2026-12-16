@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from verifier_replies import accept
 
 from latticevine import parcel_desk
 
@@ -14,3 +15,17 @@ def pinned_clone() -> Path:
     assert clone.is_dir(), f"no parcel-desk clone at {clone}: run `make setup`"
     parcel_desk.verify(clone)
     return clone
+
+
+@pytest.fixture
+def checkout(pinned_clone: Path, tmp_path: Path) -> Path:
+    destination = tmp_path / "app"
+    parcel_desk.checkout(pinned_clone, destination)
+    return destination
+
+
+@pytest.fixture
+def ledger(tmp_path: Path) -> Path:
+    ledger = tmp_path / "ledger"
+    accept(ledger)
+    return ledger

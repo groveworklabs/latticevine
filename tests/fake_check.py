@@ -8,6 +8,7 @@ then exits as the mode says. `<path>` is a file for the modes that need one.
 
 import json
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -48,6 +49,10 @@ def main(mode: str, path: Path, extra: Path | None) -> int:
             with extra.open("a", encoding="utf-8") as file:
                 file.write("changed while the check ran\n")
             report(path)
+        case "orphan":
+            # Kill the verifier that started this check, leaving its attempt
+            # with a start and no finish.
+            os.kill(os.getppid(), signal.SIGKILL)
         case "env":
             assert extra is not None
             extra.write_text(json.dumps(dict(os.environ)), encoding="utf-8")

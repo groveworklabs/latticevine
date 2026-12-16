@@ -4,6 +4,14 @@
   "description": "A plan: the steps of one feature, each with its prerequisites and the\nnamed checks that verify it. Unknown fields are refused.",
   "type": "object",
   "properties": {
+    "goal": {
+      "description": "What the feature is for, in a sentence or two: the handoff's goal.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 500
+    },
     "message": {
       "description": "The message marker.",
       "type": "string",

@@ -152,6 +152,12 @@
           "description": "A plan accepted for a thread, recorded before the thread first runs.",
           "type": "object",
           "properties": {
+            "goal": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "type": "string",
               "const": "plan_accepted"
@@ -212,6 +218,20 @@
             }
           },
           "$ref": "#/$defs/CheckFinished",
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "An agent's note: its claim, never evidence.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "progress_saved"
+            }
+          },
+          "$ref": "#/$defs/Note",
           "required": [
             "kind"
           ]
@@ -283,6 +303,45 @@
         "configuration",
         "environment",
         "workspace"
+      ]
+    },
+    "Note": {
+      "description": "A progress note an agent saved: what it believes, carried as its claim\napart from verified results. It never changes a step's state.",
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "paths": {
+          "description": "Paths from the checkout's top that the note concerns.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "maxItems": 16
+        },
+        "question": {
+          "description": "A question the agent left unresolved.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "step": {
+          "description": "The step the note is about, if any.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        }
+      },
+      "required": [
+        "note",
+        "paths"
       ]
     },
     "Outcome": {
