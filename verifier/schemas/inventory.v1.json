@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Inventory",
+  "description": "A checkout's inventory: its eligible inputs, their digest, and the\ndigest of its patch against the base commit.",
+  "type": "object",
+  "properties": {
+    "base": {
+      "description": "The base commit's full ID.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "files": {
+      "description": "The per-file manifest: every eligible file, sorted by path.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FileEntry"
+      }
+    },
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "inventory/v1"
+    },
+    "patch_digest": {
+      "description": "The SHA-256 digest of the binary-safe patch from the base commit to the\neligible files on disk.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "workspace_digest": {
+      "description": "The SHA-256 digest of `files`: it changes when any eligible file is\nadded, removed, or changes its bytes or mode.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "message",
+    "base",
+    "workspace_digest",
+    "patch_digest",
+    "files"
+  ],
+  "$defs": {
+    "FileEntry": {
+      "description": "One eligible file.",
+      "type": "object",
+      "properties": {
+        "digest": {
+          "description": "The SHA-256 digest of the file's bytes, or of a link's target; absent\nfor a deleted file.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "mode": {
+          "$ref": "#/$defs/FileMode"
+        },
+        "path": {
+          "description": "The path from the checkout's root, with `/` between its parts.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "mode"
+      ]
+    },
+    "FileMode": {
+      "description": "A file's kind, as Git records it.",
+      "oneOf": [
+        {
+          "description": "A regular file (Git's 100644).",
+          "type": "string",
+          "const": "regular"
+        },
+        {
+          "description": "A file its owner can execute (Git's 100755).",
+          "type": "string",
+          "const": "executable"
+        },
+        {
+          "description": "A symbolic link (Git's 120000).",
+          "type": "string",
+          "const": "symlink"
+        },
+        {
+          "description": "A tracked file missing from the disk.",
+          "type": "string",
+          "const": "deleted"
+        }
+      ]
+    }
+  }
+}

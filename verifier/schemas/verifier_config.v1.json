@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VerifierConfig",
+  "description": "The verifier's configuration. Unknown fields are refused.",
+  "type": "object",
+  "properties": {
+    "exclude": {
+      "description": "Patterns, in `.gitignore` syntax, for untracked files that are never\ninputs, such as `.venv/`. Like `.gitignore`, they never hide a tracked file.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "verifier_config/v1"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "message",
+    "exclude"
+  ]
+}

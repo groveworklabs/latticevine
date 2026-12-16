@@ -64,6 +64,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
    Prevents an approval being applied to a patch that changed.
 10. **Never touch the checkout's Git state.** [G5]
     - Every Git command runs with `GIT_INDEX_FILE` pointing at a private copy of the index, with system and global configuration off and `core.fsmonitor` off.
+    - It also runs with `GIT_OBJECT_DIRECTORY` pointing at a private object directory that reads the checkout's objects as alternates. A private index alone is not enough: `git add --intent-to-add` writes the empty blob into `.git/objects`.
     - Diffs use `--binary --full-index --no-renames --no-ext-diff --no-textconv`.
     - Status, the handoff and the evidence bundle write no ledger event.
 
