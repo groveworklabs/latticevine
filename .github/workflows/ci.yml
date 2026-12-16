@@ -27,6 +27,24 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.12", "3.15"]
+    # PostgreSQL 18 for the checkpoint tests, the image Compose runs. GitHub
+    # runs service containers on Linux only: an empty image skips it on macOS,
+    # where those tests skip too. A disposable database on the runner's
+    # loopback, so no password to keep out of the logs.
+    services:
+      postgres:
+        image: ${{ matrix.os == 'ubuntu-latest' && 'postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328' || '' }}
+        env:
+          POSTGRES_USER: latticevine
+          POSTGRES_DB: latticevine
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username latticevine --dbname latticevine"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      LATTICEVINE_TEST_CHECKPOINT_URL: ${{ matrix.os == 'ubuntu-latest' && 'postgresql://latticevine@localhost:5432/latticevine' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

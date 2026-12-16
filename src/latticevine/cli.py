@@ -7,6 +7,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from latticevine import parcel_desk, workflow
+from latticevine.checkpoints import CheckpointError
 from latticevine.verifier import VerifierError, find_verifier
 
 
@@ -85,6 +86,14 @@ def main(argv: list[str] | None = None) -> int:
         help="the ledger's directory (default: the checkout's, under "
         "$LATTICEVINE_LEDGER_DIR)",
     )
+    for command in (run, resume):
+        command.add_argument(
+            "--checkpoints",
+            default=os.environ.get("LATTICEVINE_CHECKPOINT_URL") or None,
+            metavar="URL",
+            help="the PostgreSQL 18 database for the checkpoints (default: "
+            "$LATTICEVINE_CHECKPOINT_URL; unset, a SQLite file in the workdir)",
+        )
     args = parser.parse_args(argv)
 
     try:
@@ -105,7 +114,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.parcel_desk is None:
                 parser.error("run needs --parcel-desk or LATTICEVINE_PARCEL_DESK_DIR")
             final = workflow.run(
-                args.checkout, args.base, args.workdir, args.parcel_desk, args.ledger
+                args.checkout,
+                args.base,
+                args.workdir,
+                args.parcel_desk,
+                args.ledger,
+                checkpoints=args.checkpoints,
             )
             return outcome(final)
         elif args.command == "resume":
@@ -116,11 +130,17 @@ def main(argv: list[str] | None = None) -> int:
                 args.workdir,
                 args.ledger,
                 report=lambda handoff: print(handoff, flush=True),
+                checkpoints=args.checkpoints,
             )
             return outcome(final)
         else:
             parser.print_help()
-    except (VerifierError, parcel_desk.ParcelDeskError, workflow.ResumeError) as error:
+    except (
+        VerifierError,
+        parcel_desk.ParcelDeskError,
+        workflow.ResumeError,
+        CheckpointError,
+    ) as error:
         print(f"latticevine: {error}", file=sys.stderr)
         return 1
     return 0

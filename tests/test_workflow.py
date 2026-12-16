@@ -12,7 +12,7 @@ import pytest
 from langgraph.graph.state import CompiledStateGraph
 from verifier_replies import verifier
 
-from latticevine import cli, parcel_desk, workflow
+from latticevine import checkpoints, cli, parcel_desk, workflow
 from latticevine.planner import ScriptedPlanner
 from latticevine.verifier import call
 
@@ -34,8 +34,8 @@ class Run:
     thread_id: str = ""
 
 
-def checkpoints(run: Run) -> list[Any]:
-    with workflow.checkpointer(run.workdir / "checkpoints.sqlite") as saver:
+def saved(run: Run) -> list[Any]:
+    with checkpoints.connect(run.workdir) as saver:
         return list(saver.list({"configurable": {"thread_id": run.thread_id}}))
 
 
@@ -66,7 +66,7 @@ def nickname(
         if args[0] == "accept-plan":
             run.thread_id = str(args[args.index("--thread-id") + 1])
         if args[0] == "run-check":
-            [latest, *_] = checkpoints(run)
+            [latest, *_] = saved(run)
             request = str(args[args.index("--request-id") + 1])
             run.requests.append(
                 (request, latest.checkpoint["channel_values"]["request_id"])
@@ -81,6 +81,7 @@ def nickname(
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("UV_OFFLINE", "1")
+        patch.delenv("LATTICEVINE_CHECKPOINT_URL", raising=False)  # SQLite here
         patch.setattr(workflow, "call", spy_call)
         patch.setattr(CompiledStateGraph, "invoke", spy_invoke)
         run.exit_status = cli.main(
@@ -113,9 +114,9 @@ def test_every_run_is_sync_on_a_sqlite_saver_with_plain_json_state(
     nickname: Run,
 ) -> None:
     assert nickname.durability == ["sync"]
-    saved = checkpoints(nickname)
-    assert saved
-    for checkpoint in saved:
+    found = saved(nickname)
+    assert found
+    for checkpoint in found:
         values = checkpoint.checkpoint["channel_values"]
         assert json.loads(json.dumps(values)) == values
         # Besides the state, LangGraph keeps its own channels, such as
@@ -123,7 +124,7 @@ def test_every_run_is_sync_on_a_sqlite_saver_with_plain_json_state(
         state = {k for k in values if not k.startswith("__") and ":" not in k}
         assert state <= set(workflow.State.__annotations__)
         assert checkpoint.metadata["graph_version"] == workflow.GRAPH_VERSION
-    [final, *_] = saved
+    [final, *_] = found
     state = final.checkpoint["channel_values"]
     # References, never verdicts: the attempts are IDs, and no value says pass.
     assert len(state["attempts"]) == 6
@@ -136,7 +137,7 @@ def test_the_plan_is_accepted_before_the_graph_runs_keyed_by_the_thread(
     assert nickname.calls[0] == "accept-plan"
     first = events(nickname)[0]
     assert (first["kind"], first["thread_id"]) == ("plan_accepted", nickname.thread_id)
-    [*_, oldest] = checkpoints(nickname)
+    [*_, oldest] = saved(nickname)
     assert oldest.config["configurable"]["thread_id"] == nickname.thread_id
     assert oldest.checkpoint["channel_values"]["__start__"]["thread_id"] == (
         nickname.thread_id
@@ -175,7 +176,7 @@ def test_a_crash_after_an_edit_routes_to_review_instead_of_applying_it_again(
     context = workflow.Context(
         checkout, workdir / "verifier.json", ledger, ScriptedPlanner.load()
     )
-    with workflow.checkpointer(workdir / "checkpoints.sqlite") as saver:
+    with checkpoints.connect(workdir) as saver:
         final = workflow.build(saver).invoke(
             None,
             {"configurable": {"thread_id": plan["thread_id"]}},

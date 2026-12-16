@@ -136,6 +136,8 @@ def latticevine(
     """The command line in a process group of its own, as a worker runs."""
     environment = os.environ | {"UV_OFFLINE": "1"}
     environment.pop("LATTICEVINE_CRASH", None)
+    # The first scripted demo keeps its checkpoints in SQLite.
+    environment.pop("LATTICEVINE_CHECKPOINT_URL", None)
     if crash:
         environment["LATTICEVINE_CRASH"] = crash
     return subprocess.run(

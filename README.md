@@ -41,6 +41,25 @@ These are what `v1.0.0` will do; none exists yet.
 
 Python 3.12+ with LangGraph for the workflow, checkpointed to PostgreSQL 18; a Rust verifier with a SQLite evidence ledger (rusqlite), clap, serde and schemars; Git for the workspace inventory; and the MCP Python SDK for the Briarhedge adapter. The workflow ships as a Python package that pins the verifier's wheel, built with maturin. The reasons are in [ADR-0001](docs/adr/0001-langgraph-workflow-beside-rust-verifier-with-sqlite-ledger.md).
 
+## Checkpoints on PostgreSQL
+
+The release workflow keeps its checkpoints in PostgreSQL 18. The first scripted demo needs no database: without a URL, `latticevine run` and `latticevine resume` keep them in a SQLite file in their working directory.
+
+`compose.yaml`'s `postgres` profile runs PostgreSQL 18 with its data in a named volume, so the data survives recreating the container. Any container engine runs it. Docker Desktop needs a paid subscription for professional use in larger organisations, so on macOS use a free one:
+
+- **Colima:** `brew install colima docker docker-compose`, follow Homebrew's note on where Docker finds the Compose plugin, then `colima start`.
+- **Podman:** `brew install podman docker-compose`, then `podman machine init` and `podman machine start`, and use `podman compose` wherever these steps say `docker compose`.
+
+Then choose a password and start the database:
+
+```bash
+export PGPASSWORD="$(openssl rand -hex 16)"
+docker compose --profile postgres up --detach --wait
+export LATTICEVINE_CHECKPOINT_URL=postgresql://latticevine@127.0.0.1:5432/latticevine
+```
+
+`latticevine run` and `latticevine resume` then checkpoint there; `--checkpoints URL` names any other PostgreSQL 18 database.
+
 ## Documentation
 
 - [Product specification](docs/PRODUCT.md)
