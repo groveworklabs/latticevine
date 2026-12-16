@@ -57,7 +57,7 @@ pub fn status(
     let git = Git::open(checkout)?;
     let base = inventory::resolve(&git, base)?;
     let inputs = Inputs::new(&git, config, plan_digest);
-    let measured = inputs.measure()?;
+    let measured = inputs.measure(None)?;
     let edits = inventory::edits(&git, &base, &measured.untracked)?;
 
     let judged = Judged {

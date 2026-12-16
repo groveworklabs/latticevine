@@ -161,7 +161,8 @@ The ledger is an append-only table of events, each with a sequence number, a tim
 
   Each ingredient's digest is recorded too, so a stale result names what changed.
 - **The workspace digest** covers every tracked file, and every untracked file that no `.gitignore` inside the checkout excludes, less a fixed exclusion list in the verifier's configuration. Each file counts by its path, mode and the SHA-256 of its bytes, and a missing tracked file counts as a deletion. The per-file manifest is kept with each attempt.
-- **Each attempt writes into its own new directory** outside the checkout: the JUnit report, the log and their digests. A report that is missing, changed, or names other cases than the check requires is refused.
+- **A check runs on exactly the files its key covers.** The verifier copies the eligible files into the attempt's directory as it digests them, and the check runs on that copy, never on the checkout. A file that the checkout's own `.gitignore` or the exclusion list leaves out is neither an input nor visible to a check, so changing it never affects evidence.
+- **Each attempt writes into its own new directory** outside the checkout: the JUnit report, the log, the copy of the eligible files the check ran on, and the digests. A report that is missing, changed, or names other cases than the check requires is refused.
 - **One check runs at a time per checkout.** A check holds a lock beside the ledger for as long as any of its processes runs. A check that started, never finished and holds no lock was interrupted; one that still holds the lock is running. The status answers `inconclusive` for both.
 - **The status command** answers in Latticevine's own status message, or in Briarhedge's `checker_response/v1` as recorded in `parcel-desk`.
   - It answers `pass` only when every plan step holds a complete passing report for the current inputs.

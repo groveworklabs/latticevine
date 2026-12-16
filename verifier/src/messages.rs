@@ -231,8 +231,9 @@ pub struct CheckCommand {
     /// changes, so that results from the earlier version go stale.
     pub version: String,
     /// The program and its arguments. In each, `{checkout}` stands for the
-    /// checkout's real path and `{report}` for the JUnit report's path in the
-    /// attempt directory.
+    /// path of a copy of exactly the checkout's eligible files, in the
+    /// attempt directory and as the key records them, and `{report}` for the
+    /// JUnit report's path in the attempt directory.
     #[schemars(length(min = 1))]
     pub argv: Vec<String>,
     /// The test cases the report must hold, exactly these, each written

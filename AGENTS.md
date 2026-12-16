@@ -52,7 +52,12 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
    - Checks see only their declared environment variables.
 
    Prevents a result reused after an undeclared input changed.
-6. **Eligible inputs are defined inside the checkout.** [G3] Count tracked files and untracked files that no in-tree `.gitignore` excludes, less the configured exclusion list. Never use `--exclude-standard`, `.git/info/exclude` or a user's global excludes. Scoped reuse works only through a declared dependency map and is off by default. Prevents a file hidden from the inventory, and two users getting different digests for the same files.
+6. **Eligible inputs are defined inside the checkout.** [G3]
+   - Count tracked files and untracked files that no in-tree `.gitignore` excludes, less the configured exclusion list. Never use `--exclude-standard`, `.git/info/exclude` or a user's global excludes.
+   - A check runs only on these files: the verifier exports them into the attempt directory as it digests them, and `{checkout}` names that copy. A file an in-tree `.gitignore` hides is not an input, and no check sees it.
+   - Scoped reuse works only through a declared dependency map and is off by default.
+
+   Prevents a file hidden from the inventory, a check using a file outside its key, and two users getting different digests for the same files.
 7. **The ledger is append-only.** [G3] Never `UPDATE` or `DELETE` an event, and never edit an attempt directory after it is finalised. Retention appends an event that marks an artefact unavailable. Prevents rewriting the history that explains why evidence went stale.
 8. **Operation IDs are random UUIDs minted in their own node.** [G4] The host mints each operation ID in a node of its own and checkpoints it before any side effect. It is reused for retries and for the call after approval. It never comes from the model, is never derived from a thread, run or step, and is never minted in the node that performs the effect. Prevents duplicate previews, and collisions in Twinseed's joins.
 9. **A preview needs a recorded approval for that exact patch.** [G4]
