@@ -173,3 +173,40 @@ def test_a_split_index_the_agents_git_wrote_is_read(
     assert list((app / ".git").glob("sharedindex.*"))
 
     assert inventory(app, base, config) == expected
+
+
+@pytest.mark.parametrize(
+    ("target", "refused"),
+    [
+        ("{outside}", True),  # absolute, outside the checkout
+        ("{app}/pyproject.toml", True),  # absolute: an export would still point here
+        ("../../outside.txt", True),  # relative, climbing out
+        ("up/../outside.txt", True),  # climbing out through a link inside
+        ("../pyproject.toml", False),
+        ("missing.txt", False),
+    ],
+)
+def test_a_link_that_leaves_the_checkout_is_refused(
+    checkout: tuple[Path, str], config: Path, tmp_path: Path, target: str, refused: bool
+) -> None:
+    app, base = checkout
+    outside = tmp_path / "outside.txt"
+    outside.write_text("in neither the key nor the patch\n")
+    notes = app / "notes"
+    notes.mkdir()
+    (notes / "up").symlink_to("..")
+    (notes / "link").symlink_to(target.format(outside=outside, app=app))
+    args: list[str | Path] = ["inventory", "--config", config, "--base", base, app]
+
+    if refused:
+        status, reply = verifier("refusal/v1", *args)
+        assert (status, [p["kind"] for p in reply["problems"]]) == (
+            1,
+            ["unsupported_file"],
+        )
+        assert "notes/link" in reply["problems"][0]["detail"]
+    else:
+        status, reply = verifier("inventory/v1", *args)
+        assert status == 0
+        [link] = [entry for entry in reply["files"] if entry["path"] == "notes/link"]
+        assert link["mode"] == "symlink"
