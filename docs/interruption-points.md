@@ -22,7 +22,8 @@ A crash point ends its process group with `SIGKILL`. Run session A as its own jo
 `LATTICEVINE_CRASH` names one point. It ends the process group just before or just after a durable commit:
 
 - **`<before|after>:ledger:<commit>`** is a commit of the ledger's single commit function, in the verifier. `<commit>` is an event kind (`plan_accepted`, `check_started`, `check_finished` or `progress_saved`), optionally followed by a step, as in `check_started:return-nickname`. The verifier ends its own process group; the workflow sees its verifier killed and ends its own.
-- **`<before|after>:checkpoint:<node>[:<n>]`** is the checkpointer's save of the writes of `node`'s n-th run in this process, the first by default. The nodes are `select`, `propose`, `execute`, `prepare`, `verify` and `review`.
+- **`<before|after>:checkpoint:<node>[:<n>]`** is the checkpointer's save of the writes of `node`'s n-th run in this process, the first by default. The nodes are listed in `workflow.py`'s graph.
+- **`<before|after>:preview:<commit>[:<n>]`** is the preview store's n-th commit of that name in this process: `publish` for a delivery of `publish_preview`, `decision` for the review stub's. [docs/demos.md](demos.md) uses it to lose a response.
 
 ## Session A's path
 
