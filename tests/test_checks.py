@@ -17,7 +17,7 @@ from uuid import uuid4
 import pytest
 from verifier_replies import PLAN, accept, configure, fake, run_check, verifier
 
-from latticevine.parcel_desk import COMMIT, git
+from latticevine.parcel_desk import COMMIT, TAG, git
 from latticevine.verifier import find_verifier
 from latticevine.workflow import nickname_config
 
@@ -534,3 +534,26 @@ def test_an_explicit_ledger_inside_the_checkout_is_refused(
     refused(Path("../ledger"))
     assert sorted(path.name for path in checkout.iterdir()) == before
     assert not (checkout / "src" / "ledger").exists()
+
+
+def test_a_clone_the_verifier_cannot_read_is_refused_not_ignored(
+    tmp_path: Path, checkout: Path, ledger: Path, own_clone: Path
+) -> None:
+    worktree = tmp_path / "worktree"
+    git("worktree", "add", "--quiet", "--detach", str(worktree), "HEAD", cwd=own_clone)
+    pin = {"tag": TAG, "commit": COMMIT, "clone": str(worktree)}
+    config = configure(tmp_path, {"store-nickname": fake("pass")}, parcel_desk=pin)
+    base = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
+
+    def refused(reply: dict[str, Any]) -> None:
+        assert reply["message"] == "refusal/v1", reply
+        [problem] = reply["problems"]
+        assert problem["kind"] == "not_a_checkout"
+        assert problem["detail"].startswith(f"the parcel-desk clone {worktree}")
+
+    refused(run_check(config, ledger, checkout)[1])
+    inspect: list[str | Path] = ["--config", config, "--base", base, "--ledger", ledger]
+    refused(verifier("refusal/v1", "status", *inspect, checkout)[1])
+    # The refused check recorded nothing, and left no attempt behind.
+    assert kinds(ledger) == ["plan_accepted"]
+    assert list((ledger / "attempts").iterdir()) == []
