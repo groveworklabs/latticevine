@@ -58,8 +58,15 @@ def clone(directory: Path) -> None:
 
 
 def verify(clone: Path) -> None:
-    """Refuse a clone whose pinned tag does not name the pinned commit, whose
-    HEAD is another commit, or whose files differ from the pinned commit's."""
+    """Refuse a clone the verifier cannot read, whose pinned tag does not name
+    the pinned commit, whose HEAD is another commit, or whose files differ from
+    the pinned commit's."""
+    # The verifier reads only a clone with a .git directory of its own, not a
+    # worktree's or a submodule's .git file.
+    if not (clone / ".git").is_dir():
+        raise ParcelDeskError(
+            f"{clone} has no .git directory of its own, so the verifier cannot read it"
+        )
     try:
         tag = f"refs/tags/{TAG}^{{commit}}"
         found = git("rev-parse", "--verify", tag, cwd=clone).decode().strip()

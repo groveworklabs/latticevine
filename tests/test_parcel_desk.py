@@ -137,6 +137,20 @@ def test_a_clone_not_at_the_pinned_commit_or_with_other_files_is_refused(
         parcel_desk.verify(own_clone)
 
 
+def test_a_clone_the_verifier_cannot_read_is_refused(
+    own_clone: Path, tmp_path: Path
+) -> None:
+    # A worktree's .git is a file: Git reads it, but the verifier cannot.
+    worktree = tmp_path / "worktree"
+    git("worktree", "add", "--quiet", "--detach", str(worktree), "HEAD", cwd=own_clone)
+
+    with pytest.raises(ParcelDeskError, match="the verifier cannot read"):
+        parcel_desk.verify(worktree)
+    with pytest.raises(ParcelDeskError, match="the verifier cannot read"):
+        parcel_desk.checkout(worktree, tmp_path / "app")
+    assert not (tmp_path / "app").exists()
+
+
 def test_a_clone_without_the_tag_is_refused(tmp_path: Path) -> None:
     clone = make_clone(tmp_path / "clone", None)
 
