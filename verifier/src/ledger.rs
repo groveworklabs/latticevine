@@ -60,7 +60,8 @@ pub fn directory(explicit: Option<&Path>, checkout: Option<&Path>) -> Result<Pat
 }
 
 /// The ledger directory for a checkout's real top: `$LATTICEVINE_LEDGER_DIR/
-/// <the SHA-256 of that path>`. The root must exist, outside the checkout.
+/// <the SHA-256 of that path>`, resolved. The root must exist, and the
+/// directory must lie outside the checkout.
 fn found(checkout: &Path) -> Result<PathBuf, Problem> {
     let root = env::var_os(ROOT)
         .filter(|root| !root.is_empty())
@@ -68,9 +69,13 @@ fn found(checkout: &Path) -> Result<PathBuf, Problem> {
     let root = Path::new(&root)
         .canonicalize()
         .map_err(|error| no_ledger(format!("{ROOT}={}: {error}", root.display())))?;
-    outside(ROOT, &root, checkout)?;
     let name = crate::messages::digest(checkout.as_os_str().as_bytes());
-    Ok(root.join(name.trim_start_matches("sha256:")))
+    // Resolved as an explicit --ledger is: a link there could lead back inside.
+    let joined = root.join(name.trim_start_matches("sha256:"));
+    let directory = real(&joined)
+        .map_err(|error| no_ledger(format!("{ROOT}: {}: {error}", joined.display())))?;
+    outside(ROOT, &directory, checkout)?;
+    Ok(directory)
 }
 
 /// The real path of a checkout's top, which must hold a `.git` directory.
