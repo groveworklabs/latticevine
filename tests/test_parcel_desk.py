@@ -112,6 +112,31 @@ def test_a_clone_whose_tag_names_another_commit_is_refused(tmp_path: Path) -> No
     assert not (tmp_path / "app").exists()
 
 
+def test_a_clone_not_at_the_pinned_commit_or_with_other_files_is_refused(
+    own_clone: Path,
+) -> None:
+    parcel_desk.verify(own_clone)
+    runner = own_clone / "fixtures" / "nickname" / "run_check.py"
+    pinned = runner.read_bytes()
+
+    runner.write_bytes(pinned + b"# changed\n")
+    with pytest.raises(ParcelDeskError, match="differs from the pinned commit"):
+        parcel_desk.verify(own_clone)
+    runner.write_bytes(pinned)
+    (own_clone / "fixtures" / "nickname" / "extra.py").write_text("")
+    with pytest.raises(ParcelDeskError, match="differs from the pinned commit"):
+        parcel_desk.verify(own_clone)
+    (own_clone / "fixtures" / "nickname" / "extra.py").unlink()
+    parcel_desk.verify(own_clone)
+
+    # The pinned tag still names the pinned commit, but HEAD has moved on.
+    git("commit", "--quiet", "--allow-empty", "-m", "later", cwd=own_clone)
+    with pytest.raises(
+        ParcelDeskError, match=f"HEAD is .*, but Latticevine pins {COMMIT}"
+    ):
+        parcel_desk.verify(own_clone)
+
+
 def test_a_clone_without_the_tag_is_refused(tmp_path: Path) -> None:
     clone = make_clone(tmp_path / "clone", None)
 

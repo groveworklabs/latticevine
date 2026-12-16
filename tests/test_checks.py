@@ -359,7 +359,7 @@ def test_a_check_sees_only_the_eligible_files(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("UV_OFFLINE", "1")
-    commands: dict[str, Any] = nickname_config(pinned_clone)["commands"]  # type: ignore[assignment]
+    commands: dict[str, Any] = nickname_config(pinned_clone)["commands"]
     environment = ["PATH", "HOME", "UV_OFFLINE", "UV_CACHE_DIR"]
     config = configure(tmp_path, commands, environment=environment)
     base = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
@@ -409,3 +409,46 @@ def test_a_check_sees_only_the_eligible_files(
     assert check["stale"]["files"] == [
         {"path": "src/parcel_desk/_extra.py", "change": "modified"}
     ]
+
+
+def test_a_change_to_the_clone_after_a_pass_makes_the_evidence_stale(
+    tmp_path: Path,
+    checkout: Path,
+    ledger: Path,
+    own_clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    pinned = nickname_config(own_clone)
+    commands: dict[str, Any] = pinned["commands"]
+    environment = ["PATH", "HOME", "UV_OFFLINE", "UV_CACHE_DIR"]
+    config = configure(
+        tmp_path, commands, environment=environment, parcel_desk=pinned["parcel_desk"]
+    )
+    base = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
+    inspect: list[str | Path] = ["--config", config, "--base", base]
+    inspect += ["--ledger", ledger, checkout]
+    reference = own_clone / "fixtures" / "nickname" / "reference.patch"
+    git("apply", str(reference), cwd=checkout)
+
+    def store_nickname() -> dict[str, Any]:
+        code, reply = verifier("status/v1", "status", *inspect)
+        assert code == 0
+        found: list[dict[str, Any]] = reply["steps"]
+        [step] = [s for s in found if s["step"] == "store-nickname"]
+        return step
+
+    assert finished(run_check(config, ledger, checkout)[1])["verdict"] == "pass"
+    assert store_nickname()["state"] == "verified"
+
+    # The check's own test, in the clone the checks run from, changes.
+    test = own_clone / "fixtures" / "nickname" / "checks" / "test_store_nickname.py"
+    with test.open("a") as file:
+        file.write("\n\ndef test_store_nickname_again() -> None:\n    assert False\n")
+
+    step = store_nickname()
+    assert step["state"] != "verified"
+    [check] = step["checks"]
+    assert check["state"] == "stale"
+    assert check["stale"]["ingredients"] == ["parcel_desk"]
+    assert finished(run_check(config, ledger, checkout)[1])["verdict"] != "pass"

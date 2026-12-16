@@ -196,6 +196,7 @@ pub struct Measured {
     pub workspace: String,
     toolchain: String,
     lockfile: String,
+    parcel_desk: String,
 }
 
 impl<'a> Inputs<'a> {
@@ -217,7 +218,7 @@ impl<'a> Inputs<'a> {
     /// the lockfile and the toolchain. With `export`, it also writes the
     /// eligible files there, as `inventory::eligible` does.
     pub fn measure(&self, export: Option<&Path>) -> Result<Measured, Vec<Problem>> {
-        let (files, untracked) = inventory::eligible(self.git, self.config, export)?;
+        let (files, untracked) = inventory::eligible(self.git, &self.config.exclude, export)?;
         let lockfile = self.config.lockfile.as_ref().map(|path| {
             match fs::read(self.git.checkout.join(path)) {
                 Ok(bytes) => json!(digest(&bytes)),
@@ -231,7 +232,27 @@ impl<'a> Inputs<'a> {
             untracked,
             toolchain: self.toolchain()?,
             lockfile: of(json!({"path": self.config.lockfile, "digest": lockfile})),
+            parcel_desk: self.parcel_desk(),
         })
+    }
+
+    /// The pin, and the digest of the files of the clone it names: the checks
+    /// run from there. A clone that cannot be read gives a value of its own.
+    fn parcel_desk(&self) -> String {
+        let pin = self.config.parcel_desk.as_ref();
+        let clone = pin.and_then(|pin| pin.clone.as_deref()).map(|clone| {
+            let files = Git::open(clone)
+                .map_err(|problem| vec![problem])
+                .and_then(|git| inventory::eligible(&git, &[], None));
+            match files {
+                Ok((files, _)) => json!(workspace_digest(&files)),
+                Err(problems) => {
+                    let kinds: Vec<_> = problems.iter().map(|problem| &problem.kind).collect();
+                    json!({"unreadable": kinds})
+                }
+            }
+        });
+        of(json!({"pin": pin, "files": clone}))
     }
 
     /// The verification key of a step's check over measured inputs.
@@ -258,7 +279,7 @@ impl<'a> Inputs<'a> {
             command: of(json!({"name": check, "entry": command})),
             toolchain: measured.toolchain.clone(),
             lockfile: measured.lockfile.clone(),
-            parcel_desk: of(json!(self.config.parcel_desk)),
+            parcel_desk: measured.parcel_desk.clone(),
             configuration: of(configuration),
             environment: of(json!(environment)),
             workspace: measured.workspace.clone(),

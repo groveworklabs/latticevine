@@ -204,3 +204,29 @@ def test_a_failing_check_with_no_repair_routes_to_review(
         "has no repair for it"
     )
     assert len(final["attempts"]) == 1
+
+
+def test_resume_verifies_the_clone_its_run_named_before_the_thread_acts(
+    own_clone: Path, tmp_path: Path
+) -> None:
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    config = workflow.nickname_config(own_clone)
+    (workdir / "verifier.json").write_text(json.dumps(config))
+    runner = own_clone / "fixtures" / "nickname" / "run_check.py"
+    runner.write_bytes(runner.read_bytes() + b"# changed\n")
+    reported: list[str] = []
+
+    def resume() -> None:
+        workflow.resume(tmp_path / "app", "0" * 40, workdir, report=reported.append)
+
+    with pytest.raises(
+        parcel_desk.ParcelDeskError, match="differs from the pinned commit"
+    ):
+        resume()
+    # A configuration that names no clone cannot be checked, so it is refused.
+    del config["parcel_desk"]["clone"]
+    (workdir / "verifier.json").write_text(json.dumps(config))
+    with pytest.raises(parcel_desk.ParcelDeskError, match="names no parcel-desk clone"):
+        resume()
+    assert reported == []

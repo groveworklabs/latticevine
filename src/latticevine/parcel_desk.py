@@ -58,7 +58,8 @@ def clone(directory: Path) -> None:
 
 
 def verify(clone: Path) -> None:
-    """Refuse a clone whose pinned tag does not name the pinned commit."""
+    """Refuse a clone whose pinned tag does not name the pinned commit, whose
+    HEAD is another commit, or whose files differ from the pinned commit's."""
     try:
         tag = f"refs/tags/{TAG}^{{commit}}"
         found = git("rev-parse", "--verify", tag, cwd=clone).decode().strip()
@@ -69,6 +70,25 @@ def verify(clone: Path) -> None:
     if found != COMMIT:
         raise ParcelDeskError(
             f"{clone}: tag {TAG} names {found}, but Latticevine pins {COMMIT}"
+        )
+    head = git("rev-parse", "--verify", "HEAD^{commit}", cwd=clone).decode().strip()
+    if head != COMMIT:
+        raise ParcelDeskError(f"{clone}: HEAD is {head}, but Latticevine pins {COMMIT}")
+    # No optional locks: status writes no index, and clones are shared.
+    changed = (
+        git(
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            cwd=clone,
+            settings={"GIT_OPTIONAL_LOCKS": "0"},
+        )
+        .decode(errors="replace")
+        .splitlines()
+    )
+    if changed:
+        raise ParcelDeskError(
+            f"{clone} differs from the pinned commit {COMMIT}: {', '.join(changed[:5])}"
         )
 
 

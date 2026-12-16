@@ -60,7 +60,7 @@ pub fn inventory(
         }
     }
     let base = resolve(&git, base)?;
-    let (files, untracked) = eligible(&git, config, None)?;
+    let (files, untracked) = eligible(&git, &config.exclude, None)?;
     add_untracked(&git, &untracked)?;
     let patch = git.run(&diff(&base, &["--binary"]), None)?;
     if let Some(path) = patch_to {
@@ -159,13 +159,13 @@ pub fn edits(
     Ok(edits)
 }
 
-/// The per-file manifest of the checkout's eligible files, sorted by path,
-/// and which of them are untracked. With `export`, an existing empty
-/// directory, each file is also written there with the very bytes and mode
-/// the manifest records.
+/// The per-file manifest of the checkout's eligible files, less `exclude`,
+/// sorted by path, and which of them are untracked. With `export`, an
+/// existing empty directory, each file is also written there with the very
+/// bytes and mode the manifest records.
 pub fn eligible(
     git: &Git,
-    config: &VerifierConfig,
+    exclude: &[String],
     export: Option<&Path>,
 ) -> Result<(Vec<FileEntry>, BTreeSet<String>), Vec<Problem>> {
     let tracked = paths(
@@ -178,11 +178,7 @@ pub fn eligible(
         "--others",
         "--exclude-per-directory=.gitignore",
     ];
-    let excludes: Vec<String> = config
-        .exclude
-        .iter()
-        .map(|p| format!("--exclude={p}"))
-        .collect();
+    let excludes: Vec<String> = exclude.iter().map(|p| format!("--exclude={p}")).collect();
     untracked_args.extend(excludes.iter().map(String::as_str));
     let untracked = paths(git.run(&untracked_args, None).map_err(|p| vec![p])?)?;
 

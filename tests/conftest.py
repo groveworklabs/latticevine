@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,14 @@ def pinned_clone() -> Path:
     assert clone.is_dir(), f"no parcel-desk clone at {clone}: run `make setup`"
     parcel_desk.verify(clone)
     return clone
+
+
+@pytest.fixture
+def own_clone(pinned_clone: Path, tmp_path: Path) -> Path:
+    """A copy of the pinned clone, .git included, that a test may change."""
+    copy = tmp_path / "parcel-desk"
+    shutil.copytree(pinned_clone, copy, symlinks=True)
+    return copy
 
 
 @pytest.fixture
