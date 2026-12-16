@@ -2,11 +2,14 @@
 
 import argparse
 import os
+import re
+import sqlite3
 import sys
+import uuid
 from importlib.metadata import version
 from pathlib import Path
 
-from latticevine import parcel_desk, workflow
+from latticevine import parcel_desk, preview, workflow
 from latticevine.checkpoints import CheckpointError
 from latticevine.planner import NICKNAME_EDITS, ScriptedPlanner
 from latticevine.verifier import VerifierError, find_verifier
@@ -103,6 +106,27 @@ def main(argv: list[str] | None = None) -> int:
             help="the PostgreSQL 18 database for the checkpoints (default: "
             "$LATTICEVINE_CHECKPOINT_URL; unset, a SQLite file in the workdir)",
         )
+    review = commands.add_parser(
+        "review",
+        help="the review stub: record a decision on OPERATION_ID's exact patch in "
+        "the preview tool's store",
+    )
+    review.add_argument("operation_id", metavar="OPERATION_ID", type=operation)
+    review.add_argument("--patch-digest", required=True, type=patch_digest)
+    decided = review.add_mutually_exclusive_group(required=True)
+    decided.add_argument(
+        "--approve", action="store_const", const="approve", dest="outcome"
+    )
+    decided.add_argument(
+        "--reject", action="store_const", const="reject", dest="outcome"
+    )
+    review.add_argument("--reviewer", required=True, help="who decided")
+    review.add_argument(
+        "--workdir",
+        type=Path,
+        required=True,
+        help="the run's directory, which holds the preview tool's store",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -131,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
                 ScriptedPlanner.load(args.edits),
                 checkpoints=args.checkpoints,
             )
-            return outcome(final)
+            return outcome(final, args.workdir)
         elif args.command == "resume":
             # The report is out before the thread acts, even if it then dies.
             _, final = workflow.resume(
@@ -143,7 +167,21 @@ def main(argv: list[str] | None = None) -> int:
                 report=lambda handoff: print(handoff, flush=True),
                 checkpoints=args.checkpoints,
             )
-            return outcome(final)
+            return outcome(final, args.workdir)
+        elif args.command == "review":
+            if not args.reviewer.strip():
+                parser.error("--reviewer must name someone")
+            preview.record_decision(
+                args.workdir / "previews.sqlite",
+                args.operation_id,
+                args.patch_digest,
+                args.outcome,
+                args.reviewer,
+            )
+            print(
+                f"recorded: {args.reviewer} decided {args.outcome} on operation "
+                f"{args.operation_id} for patch {args.patch_digest}"
+            )
         else:
             parser.print_help()
     except (
@@ -151,17 +189,47 @@ def main(argv: list[str] | None = None) -> int:
         parcel_desk.ParcelDeskError,
         workflow.ResumeError,
         CheckpointError,
+        preview.PreviewError,
+        sqlite3.Error,
     ) as error:
         print(f"latticevine: {error}", file=sys.stderr)
         return 1
     return 0
 
 
-def outcome(final: workflow.State) -> int:
-    """Print how a run ended: 0 when every step is verified, 3 for review."""
+def outcome(final: workflow.State, workdir: Path) -> int:
+    """Print how a run ended: 0 when every step is verified, waiting for review
+    or approved; 3 when it stopped for a person to look at a problem or a
+    rejection."""
     print(f"thread {final['thread_id']}")
     if final["review"] is not None:
         print(f"review: {final['review']}")
         return 3
     print("every step is verified")
+    proposal = final.get("proposal")
+    if proposal is None:
+        return 0
+    operation, patch = proposal["operation_id"], proposal["patch_digest"]
+    if workflow.waiting(final):
+        print(f"waiting for review: operation {operation}, patch {patch}")
+        print(
+            f"decide with: latticevine review {operation} --patch-digest {patch} "
+            f"--approve|--reject --reviewer NAME --workdir {workdir}"
+        )
+    else:
+        print(f"approved: operation {operation}, patch {patch}")
     return 0
+
+
+def operation(text: str) -> str:
+    """An operation ID: a UUID, as Latticevine mints them."""
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a UUID") from None
+
+
+def patch_digest(text: str) -> str:
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a sha256: digest")
+    return text

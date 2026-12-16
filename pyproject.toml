@@ -12,6 +12,7 @@ dependencies = [
     # Released together from one tag: latticevine needs exactly its own version.
     "latticevine-verifier==0.1.0",
     "psycopg[binary]>=3.3,<3.4",
+    "pydantic>=2.14,<3",
 ]
 
 [project.scripts]

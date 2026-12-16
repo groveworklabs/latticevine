@@ -27,6 +27,11 @@
         "$ref": "#/$defs/Edit"
       }
     },
+    "evidence_digest": {
+      "description": "The SHA-256 digest of every check's current verification key and the\nsorted case IDs and outcomes of its latest report for those inputs. It\nholds no time, attempt ID, log or report bytes, so a rerun on unchanged\nfiles gives the same digest.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
     "goal": {
       "type": [
         "string",
@@ -82,6 +87,7 @@
     "plan_digest",
     "base",
     "workspace_digest",
+    "evidence_digest",
     "steps",
     "edits",
     "warnings"

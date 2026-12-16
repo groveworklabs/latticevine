@@ -115,8 +115,12 @@ def test_a_thread_crashed_on_postgresql_resumes_from_it(
 
     assert b.returncode == 0, b.stdout + b.stderr
     assert "**Blocker:** the check was interrupted" in b.stdout
-    assert b.stdout.endswith("every step is verified\n")
-    thread = b.stdout.splitlines()[-2].removeprefix("thread ")
+    assert "\nevery step is verified\nwaiting for review: operation " in b.stdout
+    [thread] = [
+        line.removeprefix("thread ")
+        for line in b.stdout.splitlines()
+        if line.startswith("thread ")
+    ]
     with checkpoints.connect(tmp_path, url) as saver:
         saved = list(saver.list(workflow.thread(thread)))
     assert saved

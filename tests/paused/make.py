@@ -5,9 +5,11 @@ under every later version that declares it resumable.
 
 Each thread runs the nickname plan in a fresh checkout of the pinned
 parcel-desk tag and pauses before the first run of one node, so every node
-the graph can stop at has a thread paused there. The thread waiting for
-review fails its check with no repair to make. Run it once per graph version,
-from the release that introduces it: a version's database is never rewritten.
+the graph can stop at has a thread paused there; one more waits inside the
+review interrupt. The thread paused before `review` fails its check with no
+repair to make, and the one before `read_decision` has been given notice. Run
+it once per graph version, from the release that introduces it: a version's
+database is never rewritten.
 """
 
 import os
@@ -21,7 +23,20 @@ from latticevine.planner import ScriptedPlanner
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-NODES = ("select", "propose", "execute", "prepare", "verify", "review")
+NODES = (
+    "select",
+    "propose",
+    "execute",
+    "prepare",
+    "verify",
+    "review",
+    "mint_operation",
+    "persist_proposal",
+    "await_decision",
+    "read_decision",
+)
+# Not a node: the thread waits inside await_decision's review interrupt.
+INTERRUPT = "interrupt"
 
 
 def main() -> None:
@@ -32,23 +47,34 @@ def main() -> None:
     os.environ.pop("LATTICEVINE_CHECKPOINT_URL", None)
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
-        for node in NODES:
+        for node in (*NODES, INTERRUPT):
             checkout = root / node / "app"
             base = parcel_desk.checkout(ROOT / ".parcel-desk", checkout)
             planner = (
                 ScriptedPlanner({}) if node == "review" else ScriptedPlanner.load()
             )
+            # A run pauses at the interrupt by itself; read_decision follows a
+            # notice, so its thread is resumed to pause there.
+            first = [] if node in (INTERRUPT, "read_decision") else [node]
+            where = (checkout, base, root / "work")
+            ledger = root / node / "ledger"
             paused = workflow.run(
-                checkout,
-                base,
-                root / "work",
-                ROOT / ".parcel-desk",
-                root / node / "ledger",
-                planner,
-                pause_before=[node],
+                *where, ROOT / ".parcel-desk", ledger, planner, pause_before=first
             )
-            print(f"{paused['thread_id']} paused before {node}")
+            if node == "read_decision":
+                _, paused = workflow.resume(*where, ledger, pause_before=[node])
+            print(f"{paused['thread_id']} paused at {node}")
         with sqlite3.connect(root / "work" / "checkpoints.sqlite") as database:
+            # Resuming needs each thread's latest checkpoint and its writes
+            # alone; checkpoint IDs sort by time.
+            latest = (
+                "(thread_id, checkpoint_ns, checkpoint_id) NOT IN (SELECT thread_id,"
+                " checkpoint_ns, max(checkpoint_id) FROM checkpoints"
+                " GROUP BY thread_id, checkpoint_ns)"
+            )
+            database.execute(f"DELETE FROM writes WHERE {latest}")
+            database.execute(f"DELETE FROM checkpoints WHERE {latest}")
+            database.commit()
             database.execute("VACUUM INTO ?", (str(target),))
     print(f"wrote {target.relative_to(ROOT)}", file=sys.stderr)
 

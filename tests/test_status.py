@@ -300,3 +300,17 @@ def test_status_without_a_ledger_or_a_plan_is_refused(
     save_progress(ledger, "A note before any plan.")
     code, reply = answer("status", *inspect(config, ledger, checkout))
     assert (code, [p["kind"] for p in reply["problems"]]) == (1, ["no_plan"])
+
+
+def test_the_evidence_digest_follows_the_inputs_and_not_the_attempts(
+    tmp_path: Path, checkout: Path, ledger: Path
+) -> None:
+    config = configure(tmp_path, FAKES)
+    run_check(config, ledger, checkout)
+    first = status(config, ledger, checkout)["evidence_digest"]
+
+    run_check(config, ledger, checkout)  # a new attempt, on the same files
+    assert status(config, ledger, checkout)["evidence_digest"] == first
+
+    (checkout / "notes.md").write_text("an edit\n")
+    assert status(config, ledger, checkout)["evidence_digest"] != first

@@ -15,26 +15,28 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
-from langgraph.types import Command
+from langgraph.types import Command, interrupt
+from pydantic import BaseModel, ConfigDict
 
-from latticevine import parcel_desk
+from latticevine import parcel_desk, preview
 from latticevine.checkpoints import connect
 from latticevine.planner import EditError, ScriptedPlanner
 from latticevine.verifier import call
 
 # Bump with any change a paused thread could not continue under, and keep
 # the state and node names compatible as LangGraph's guide asks.
-GRAPH_VERSION = 1
+GRAPH_VERSION = 2
 # The versions whose threads this graph can continue: resume refuses any other.
-# tests/paused keeps a database of threads each listed version paused.
-RESUMABLE = frozenset({1})
+# tests/paused keeps a database of threads each listed version paused. Version
+# 2 added the proposal and the review interrupt; version 1's threads continue.
+RESUMABLE = frozenset({1, 2})
 NICKNAME_PLAN = Path(__file__).parent / "plans" / "nickname.json"
 CHECKS = ("store-nickname", "return-nickname", "show-nickname")
 # The longest a check may run, and the verifier's call around it.
@@ -69,6 +71,27 @@ class State(TypedDict):
     # The retry counters: each step's check, as `<step>/<check>`, with the IDs
     # of its consecutive failed attempts. A pass clears them.
     failures: NotRequired[dict[str, list[str]]]
+    # Added in graph version 2. The operation ID, minted in its own node.
+    operation_id: NotRequired[str | None]
+    # The proposal awaiting review.
+    proposal: NotRequired["Proposal | None"]
+
+
+class Proposal(TypedDict):
+    """One operation: its ID, and the patch and evidence it was made for."""
+
+    operation_id: str
+    patch_digest: str
+    evidence_digest: str
+
+
+class ReviewNotice(BaseModel):
+    """The resume value at the review interrupt: notice that a decision exists
+    for the operation, never the decision. Anything else is refused."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    operation_id: UUID
 
 
 @dataclass(frozen=True)
@@ -79,6 +102,8 @@ class Context:
     config: Path
     ledger: Path | None
     planner: ScriptedPlanner
+    # The bundled preview tool's store, where the review stub records decisions.
+    store: Path
 
     def ledger_args(self) -> list[str | Path]:
         return ["--ledger", self.ledger] if self.ledger else []
@@ -86,7 +111,7 @@ class Context:
 
 def select(
     state: State, runtime: Runtime[Context]
-) -> Command[Literal["propose", "prepare", "review", "__end__"]]:
+) -> Command[Literal["propose", "prepare", "review", "mint_operation"]]:
     """Ask the verifier for the next eligible step, keep the retry counters
     from its answer, and route."""
     context = runtime.context
@@ -96,9 +121,9 @@ def select(
     failures = counted(state.get("failures") or {}, status)
     following = status.get("next")
     if following is None:
-        # Every step is verified.
+        # Every step is verified: propose the patch for review.
         done = {"step": None, "check": None, "failures": failures}
-        return Command(goto="__end__", update=done)
+        return Command(goto="mint_operation", update=done)
     step, check = following["step"], following["check"]
     [found] = [
         each
@@ -229,6 +254,73 @@ def verify(state: State, runtime: Runtime[Context]) -> dict[str, object]:
     return {"request_id": None, "attempts": attempts}
 
 
+def mint_operation(state: State) -> dict[str, str]:
+    """Mint the operation ID, a random UUID, in a node of its own, so it is
+    checkpointed before any side effect. It depends on no thread, run or step,
+    and the agent's request never carries it. A thread keeps it once minted."""
+    if state.get("operation_id"):
+        return {}
+    return {"operation_id": str(uuid4())}
+
+
+def persist_proposal(state: State, runtime: Runtime[Context]) -> dict[str, Proposal]:
+    """Persist the proposal in its own node, before the review interrupt: the
+    operation, and the patch and evidence digests the verifier gives now."""
+    context = runtime.context
+    operation_id = state.get("operation_id")
+    assert operation_id is not None
+    args: list[str | Path] = ["--config", context.config, "--base", state["base"]]
+    patch = call("inventory/v1", "inventory", *args, context.checkout)
+    args += [*context.ledger_args(), context.checkout]
+    status = call("status/v1", "status", *args, timeout=CHECK_TIMEOUT)
+    proposal: Proposal = {
+        "operation_id": operation_id,
+        "patch_digest": patch["patch_digest"],
+        "evidence_digest": status["evidence_digest"],
+    }
+    return {"proposal": proposal}
+
+
+def await_decision(state: State) -> Command[Literal["read_decision", "await_decision"]]:
+    """Pause for a reviewer. This node writes nothing: on resume LangGraph runs
+    it again from the start. The resume value, refused unless it is a
+    ReviewNotice, is only notice; a notice for another operation waits again."""
+    proposal = state.get("proposal")
+    assert proposal is not None
+    notice: ReviewNotice = interrupt(dict(proposal), response_schema=ReviewNotice)
+    if str(notice.operation_id) != proposal["operation_id"]:
+        return Command(goto="await_decision")
+    return Command(goto="read_decision")
+
+
+def read_decision(
+    state: State, runtime: Runtime[Context]
+) -> Command[Literal["await_decision", "review", "__end__"]]:
+    """Take the outcome from the preview tool's store, never from the notice.
+    A rejection of the operation is final; an approval counts only for the
+    proposal's exact patch; with neither, the thread waits again."""
+    proposal = state.get("proposal")
+    assert proposal is not None
+    found = preview.decision(
+        runtime.context.store, proposal["operation_id"], proposal["patch_digest"]
+    )
+    if found is None:
+        return Command(goto="await_decision")
+    if found["outcome"] == "reject":
+        reason = (
+            f"operation {proposal['operation_id']} was rejected by "
+            f"{found['reviewer']} at {found['decided_at']}: a rejection is final"
+        )
+        return Command(goto="review", update={"review": reason})
+    # Approved for this patch: issue #16 writes the preview here.
+    return Command(goto="__end__")
+
+
+def waiting(final: State) -> bool:
+    """Whether a run ended paused at the review interrupt."""
+    return "__interrupt__" in cast(dict[str, Any], final)
+
+
 def review(state: State) -> dict[str, object]:
     """Stop for a person: `review` says why."""
     return {}
@@ -251,7 +343,13 @@ def _build(
     graph.add_node("prepare", prepare)
     graph.add_node("verify", verify)
     graph.add_node("review", review)
+    graph.add_node("mint_operation", mint_operation)
+    graph.add_node("persist_proposal", persist_proposal)
+    graph.add_node("await_decision", await_decision)
+    graph.add_node("read_decision", read_decision)
     graph.add_edge(START, "select")
+    graph.add_edge("mint_operation", "persist_proposal")
+    graph.add_edge("persist_proposal", "await_decision")
     graph.add_edge("propose", "execute")
     graph.add_edge("prepare", "verify")
     graph.add_edge("verify", "select")
@@ -305,6 +403,8 @@ def initial(thread_id: str, plan_digest: str, base: str) -> State:
         "review": None,
         "planned": None,
         "failures": {},
+        "operation_id": None,
+        "proposal": None,
     }
 
 
@@ -351,7 +451,13 @@ def run(
         *where,
         NICKNAME_PLAN,
     )
-    context = Context(checkout, config, ledger, planner or ScriptedPlanner.load())
+    context = Context(
+        checkout,
+        config,
+        ledger,
+        planner or ScriptedPlanner.load(),
+        workdir / "previews.sqlite",
+    )
     with connect(workdir, checkpoints) as saver:
         final = _build(saver).invoke(
             initial(thread_id, accepted["plan_digest"], base),
@@ -371,6 +477,7 @@ def resume(
     planner: ScriptedPlanner | None = None,
     report: Callable[[str], None] = lambda handoff: None,
     checkpoints: str | None = None,
+    pause_before: Sequence[str] = (),
 ) -> tuple[str, State]:
     """The one way to resume a thread: from a fresh process, with the handoff
     as the session's only input.
@@ -378,9 +485,11 @@ def resume(
     It renders the handoff first, read-only, and passes it to `report` before
     the thread acts, so nothing in the checkout changes before the graph's next
     action. It then continues the checkout's thread from its last checkpoint,
-    or starts it if it died before its first. It refuses a thread whose last
-    checkpoint a graph version outside `RESUMABLE` wrote, naming that version.
-    Returns the handoff and the state the run ended in.
+    or starts it if it died before its first. A thread paused at the review
+    interrupt gets notice that a decision may exist; the graph then reads the
+    decision itself. It refuses a thread whose last checkpoint a graph version
+    outside `RESUMABLE` wrote, naming that version. Returns the handoff and the
+    state the run ended in.
     """
     config = workdir / "verifier.json"
     where: list[str | Path] = ["--ledger", ledger] if ledger else []
@@ -389,10 +498,17 @@ def resume(
     report(handoff)
     status = call("status/v1", "status", *args)
     thread_id = status["thread_id"]
-    context = Context(checkout, config, ledger, planner or ScriptedPlanner.load())
+    context = Context(
+        checkout,
+        config,
+        ledger,
+        planner or ScriptedPlanner.load(),
+        workdir / "previews.sqlite",
+    )
     with connect(workdir, checkpoints) as saver:
+        graph = _build(saver)
         saved = saver.get_tuple(thread(thread_id))
-        start: State | None = None
+        start: State | Command[Any] | None = None
         if saved is None:
             start = initial(thread_id, status["plan_digest"], base)
         elif (written := saved.metadata.get("graph_version")) not in RESUMABLE:
@@ -401,7 +517,14 @@ def resume(
                 f"this graph, version {GRAPH_VERSION}, can continue only versions "
                 f"{', '.join(map(str, sorted(RESUMABLE)))}"
             )
-        final = _build(saver).invoke(
-            start, thread(thread_id), context=context, durability="sync"
+        elif interrupts := graph.get_state(thread(thread_id)).interrupts:
+            notice = ReviewNotice(operation_id=interrupts[0].value["operation_id"])
+            start = Command(resume=notice.model_dump(mode="json"))
+        final = graph.invoke(
+            start,
+            thread(thread_id),
+            context=context,
+            durability="sync",
+            interrupt_before=list(pause_before) or None,
         )
     return handoff, cast(State, final)

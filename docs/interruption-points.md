@@ -114,4 +114,4 @@ This is the brief's demo: session A passed the storage check, edited the API, an
 - Session B's output starts with the handoff exactly as the verifier renders it.
 - Until B applies its first edit, every path in the checkout, `.git` included, keeps its bytes, its mode and its modification time. The test stops B with `after:checkpoint:propose`, just before its first edit is applied, and compares the whole checkout with what A left; a second B then finishes the run.
 - B leaves `.git` byte for byte as A left it.
-- B ends with every step verified, and the checkout's files equal a clean application of the three edits: no edit is applied twice, and none is undone.
+- B ends with every step verified and its proposal waiting for review, and the checkout's files equal a clean application of the three edits: no edit is applied twice, and none is undone.
