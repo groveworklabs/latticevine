@@ -145,12 +145,15 @@ def test_a_rejection_is_final(copy: Paused) -> None:
     decide(copy, "reject", reviewer="Bo")
     decide(copy, "approve")  # too late
 
-    final = resume(copy)
+    # Resuming again after the rejection writes no preview either.
+    for _ in range(2):
+        final = resume(copy)
 
-    assert str(final["review"]).startswith(
-        f"operation {copy.operation_id} was rejected by Bo at "
-    )
-    assert str(final["review"]).endswith(": a rejection is final")
+        assert str(final["review"]).startswith(
+            f"operation {copy.operation_id} was rejected by Bo at "
+        )
+        assert str(final["review"]).endswith(": a rejection is final")
+        assert preview.listing(copy.workdir / "previews.sqlite")["previews"] == []
 
 
 @pytest.mark.parametrize(
