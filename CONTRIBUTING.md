@@ -25,7 +25,7 @@ You need [uv](https://docs.astral.sh/uv/) and [rustup](https://rustup.rs/); `rus
 | :--- | :--- |
 | `make setup` | `uv sync`: creates `.venv` and builds the verifier into it, rebuilding it whenever its Rust sources change. Clones the pinned `parcel-desk` tag into `.parcel-desk/` and refuses it unless the tag names the pinned commit. Caches what the nickname checks install, so the tests run offline. |
 | `make lint` | `uv lock --check`, `ruff format --check`, `ruff check`, `mypy --strict`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`. |
-| `make test` | pytest in strict mode with a per-test timeout, `parcel-desk`'s own schema test (`python -m pytest .parcel-desk/contract/tests`), and `cargo test --locked`, which also fails when a committed schema differs from its regenerated one. |
+| `make test` | pytest in strict mode with a per-test timeout, in parallel with one worker per core (pytest-xdist), `parcel-desk`'s own schema test (`python -m pytest .parcel-desk/contract/tests`), and `cargo test --locked`, which also fails when a committed schema differs from its regenerated one. |
 | `make build` | `uv build` of both packages into `dist/`. |
 | `make audit` | `pip-audit` on the locked Python dependencies and `cargo deny check` on the Rust ones; needs `cargo-deny` installed. |
 | `make schemas` | Regenerates the verifier's JSON Schemas in `verifier/schemas` from its Rust types. Commit them with the change; never edit them by hand. |

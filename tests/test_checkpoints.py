@@ -9,6 +9,8 @@ Linux, where GitHub runs the service container."""
 import os
 import re
 import subprocess
+import sys
+import uuid
 from pathlib import Path
 
 import psycopg
@@ -82,6 +84,41 @@ def test_postgresql_is_set_up_once_with_autocommit_and_dict_rows(
     with pytest.raises(CheckpointError, match="is PostgreSQL 18, and .* PostgreSQL 17"):
         with checkpoints.connect(tmp_path, url):
             pass
+
+
+def test_workers_setting_up_a_new_database_together_all_succeed(
+    url: str, tmp_path: Path
+) -> None:
+    # A new schema stands for a new database: its tables do not exist yet.
+    schema = f"race_{uuid.uuid4().hex}"
+    with psycopg.connect(url, autocommit=True) as connection:
+        connection.execute(f"CREATE SCHEMA {schema}")
+    separator = "&" if "?" in url else "?"
+    fresh = f"{url}{separator}options=-csearch_path%3D{schema}"
+    opener = tmp_path / "open.py"
+    opener.write_text(
+        "import sys, tempfile\n"
+        "from pathlib import Path\n"
+        "from latticevine import checkpoints\n"
+        "with checkpoints.connect(Path(tempfile.mkdtemp()), sys.argv[1]):\n"
+        "    print('ok')\n"
+    )
+    try:
+        workers = [
+            subprocess.Popen(
+                [sys.executable, opener, fresh],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            for _ in range(6)
+        ]
+        outputs = [worker.communicate(timeout=50)[0] for worker in workers]
+    finally:
+        with psycopg.connect(url, autocommit=True) as connection:
+            connection.execute(f"DROP SCHEMA {schema} CASCADE")
+
+    assert outputs == ["ok\n"] * 6, outputs
 
 
 def test_a_thread_crashed_on_postgresql_resumes_from_it(
