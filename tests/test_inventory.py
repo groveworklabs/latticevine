@@ -59,7 +59,8 @@ def test_a_fresh_checkout_has_an_empty_patch_and_a_repeatable_inventory(
     assert reply["base"] == base
     assert reply["patch_digest"] == EMPTY_PATCH
     assert {entry["path"] for entry in reply["files"]} == tracked(app)
-    assert inventory(app, "HEAD", config) == reply
+    assert inventory(app, base, config) == reply
+    assert inventory(app, base[:12], config) == reply
 
 
 def test_eligible_inputs_are_defined_inside_the_checkout(
@@ -149,6 +150,8 @@ def test_a_bad_base_checkout_or_configuration_is_refused(
 
     cases: list[tuple[list[str | Path], str]] = [
         (["--config", config, "--base", "no-such-commit", app], "unknown_base"),
+        # The verifier reads no ref from the checkout: a base is a commit ID.
+        (["--config", config, "--base", "HEAD", app], "unknown_base"),
         (["--config", config, "--base", base, tmp_path], "not_a_checkout"),
         (["--config", bad_config, "--base", base, app], "unreadable"),
     ]
@@ -156,3 +159,17 @@ def test_a_bad_base_checkout_or_configuration_is_refused(
         status, reply = verifier("refusal/v1", "inventory", *args)
         assert status == 1
         assert [problem["kind"] for problem in reply["problems"]] == [kind]
+
+
+def test_a_split_index_the_agents_git_wrote_is_read(
+    checkout: tuple[Path, str], config: Path, tmp_path: Path
+) -> None:
+    app, base = checkout
+    (app / "notes.md").write_text("untracked\n")
+    (app / "src" / "parcel_desk" / "zones.py").unlink()
+    expected = inventory(app, base, config)
+
+    git("update-index", "--split-index", cwd=app)
+    assert list((app / ".git").glob("sharedindex.*"))
+
+    assert inventory(app, base, config) == expected

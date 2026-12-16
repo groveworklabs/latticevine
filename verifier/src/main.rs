@@ -122,7 +122,8 @@ enum Command {
         /// The verifier's `verifier_config/v1` file.
         #[arg(long)]
         config: PathBuf,
-        /// The base commit the patch starts from.
+        /// The ID of the base commit the patch starts from. The verifier reads
+        /// no ref from the checkout, so a branch or tag name is refused.
         #[arg(long)]
         base: String,
         /// Also write the patch's bytes, which `patch_digest` digests, to
@@ -160,7 +161,9 @@ struct Inspect {
     /// The verifier's `verifier_config/v1` file, as the checks ran with it.
     #[arg(long)]
     config: PathBuf,
-    /// The base commit the current edits are measured from.
+    /// The ID of the base commit the current edits are measured from. The
+    /// verifier reads no ref from the checkout, so a branch or tag name is
+    /// refused.
     #[arg(long)]
     base: String,
     /// The ledger's directory; by default, the checkout's ledger under

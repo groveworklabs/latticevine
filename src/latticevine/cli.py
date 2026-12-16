@@ -51,7 +51,9 @@ def main(argv: list[str] | None = None) -> int:
         "one needs review; exits 3 for review",
     )
     run.add_argument("checkout", type=Path)
-    run.add_argument("--base", required=True, help="the checkout's base commit")
+    run.add_argument(
+        "--base", required=True, help="the ID of the checkout's base commit"
+    )
     run.add_argument(
         "--workdir",
         type=Path,
@@ -77,7 +79,9 @@ def main(argv: list[str] | None = None) -> int:
         "review",
     )
     resume.add_argument("checkout", type=Path)
-    resume.add_argument("--base", required=True, help="the checkout's base commit")
+    resume.add_argument(
+        "--base", required=True, help="the ID of the checkout's base commit"
+    )
     resume.add_argument(
         "--workdir",
         type=Path,

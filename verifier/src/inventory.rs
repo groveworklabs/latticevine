@@ -70,7 +70,7 @@ pub fn inventory(
     Ok(Inventory::new(base, files, digest(&patch)))
 }
 
-/// The full ID of the commit `base` names in the checkout.
+/// The full ID of the commit whose ID, or a unique prefix of it, is `base`.
 pub fn resolve(git: &Git, base: &str) -> Result<String, Vec<Problem>> {
     let resolved = git
         .run(
@@ -83,7 +83,10 @@ pub fn resolve(git: &Git, base: &str) -> Result<String, Vec<Problem>> {
             None,
         )
         .map_err(|_| {
-            let detail = format!("{base:?} names no commit in {}", git.checkout.display());
+            let detail = format!(
+                "{base:?} is not the ID of a commit in {}; the verifier reads no ref from the checkout",
+                git.checkout.display()
+            );
             vec![Problem::new(ProblemKind::UnknownBase, &[], detail)]
         })?;
     Ok(String::from_utf8_lossy(resolved.trim_ascii_end()).into_owned())

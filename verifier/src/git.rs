@@ -1,9 +1,13 @@
-//! Git, run so that it never writes to a checkout, its index or its `.git`.
+//! Git, run so that it never writes to a checkout, its index or its `.git`,
+//! and nothing in the checkout's `.git` but its index and objects changes
+//! what it does.
 //!
-//! Every call uses a private copy of the index and a private object directory
-//! that reads the checkout's objects as alternates, both in a temporary
-//! directory outside the checkout. System and global configuration and
-//! `core.fsmonitor` are off, and no inherited `GIT_*` variable applies.
+//! Every call runs on a private Git directory outside the checkout, with the
+//! checkout as its work tree: a copy of the index, an object directory that
+//! reads the checkout's objects as alternates, and no configuration,
+//! attributes, excludes, hooks or refs. System and global configuration and
+//! `core.fsmonitor` are off, and no inherited `GIT_*` variable applies. A base
+//! is therefore named by its commit ID: no ref of the checkout's is read.
 
 use std::env;
 use std::fs;
@@ -71,9 +75,22 @@ impl Git {
             return Err(Problem::new(ProblemKind::GitFailed, &[], detail));
         }
         fs::create_dir(git.private.join("objects")).map_err(failed)?;
+        fs::create_dir(git.private.join("refs")).map_err(failed)?;
+        // An unborn branch: enough for Git to take the directory as a repository.
+        fs::write(git.private.join("HEAD"), "ref: refs/heads/latticevine\n").map_err(failed)?;
         // A checkout with no index yet has nothing to copy: Git reads none as empty.
         if index.exists() {
             fs::copy(&index, git.private.join("index")).map_err(failed)?;
+        }
+        // A split index keeps its shared part beside it, in the Git directory.
+        for entry in fs::read_dir(&repository).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let name = entry.file_name();
+            if name.as_bytes().starts_with(b"sharedindex.")
+                && entry.file_type().map_err(failed)?.is_file()
+            {
+                fs::copy(entry.path(), git.private.join(name)).map_err(failed)?;
+            }
         }
         Ok(git)
     }
@@ -81,6 +98,7 @@ impl Git {
     /// Runs `git args` in the checkout on the private state, feeding it `stdin`.
     pub fn run(&self, args: &[&str], stdin: Option<Vec<u8>>) -> Result<Vec<u8>, Problem> {
         let private = Private {
+            directory: &self.private,
             index: self.private.join("index"),
             objects: self.private.join("objects"),
             alternates: &self.objects,
@@ -101,6 +119,7 @@ impl Drop for Git {
 }
 
 struct Private<'a> {
+    directory: &'a Path,
     index: PathBuf,
     objects: PathBuf,
     alternates: &'a Path,
@@ -128,6 +147,8 @@ fn run(
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_LITERAL_PATHSPECS", "1");
     command
+        .env("GIT_DIR", private.directory)
+        .env("GIT_WORK_TREE", cwd)
         .env("GIT_INDEX_FILE", private.index)
         .env("GIT_OBJECT_DIRECTORY", private.objects)
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", private.alternates)

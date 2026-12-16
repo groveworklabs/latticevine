@@ -25,6 +25,8 @@ You can expect an initial acknowledgment within **48 hours** and a remediation t
 - **Approval bound to one patch:** a preview is written only under a recorded approval for its operation ID and patch digest, after the verifier confirms the same digest and a current pass. A rejected or expired operation, or a changed patch, writes no preview, and one approved operation writes at most one.
 - **Unforgeable retry keys:** operation IDs are random UUIDs minted by the workflow in a node of their own; the agent never supplies one.
 - **Read-only inspection:** status, the handoff, the evidence bundle and resume never modify the agent's checkout, its Git index or its `.git` directory; status, the handoff and the evidence bundle also write no ledger event.
+  - The verifier's Git reads only the index and the objects from the checkout's `.git`. Nothing else there, such as its configuration, attributes, excludes, hooks or refs, changes what the verifier runs, writes or reports.
+  - So inspecting a checkout runs no command the checkout names, and the patch depends only on the eligible files and the base commit.
 - **Evidence integrity:** the ledger is append-only, written only by the verifier, and read only on its own machine and operating system; history is never updated or deleted.
 - **Declared environment only:** a check runs with only the environment variables declared for it, so undeclared secrets in the caller's environment never reach a check or its report.
 - **Restricted deserialisation:** checkpoints are read with a serializer that allows only Latticevine's own types, so a tampered checkpoint database cannot run code on load.
