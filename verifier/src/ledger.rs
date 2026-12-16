@@ -98,7 +98,7 @@ fn outside(name: &str, directory: &Path, checkout: &Path) -> Result<(), Problem>
 /// `path` made absolute, with its longest existing part resolved and the
 /// rest appended: a ledger directory may not exist yet. A `..` in the part
 /// that does not exist is refused, since nothing can resolve it.
-fn real(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn real(path: &Path) -> io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let mut existing = absolute.as_path();
     let mut rest = Vec::new();

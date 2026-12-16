@@ -225,6 +225,12 @@ fn entry(checkout: &Path, path: &str, export: Option<&Path>) -> Result<FileEntry
     };
     let (mode, bytes) = if metadata.is_symlink() {
         let target = fs::read_link(&full).map_err(|error| problem(format!("{path}: {error}")))?;
+        if !stays_inside(checkout, &full, &target) {
+            let target = target.display();
+            return Err(problem(format!(
+                "{path} links to {target}, outside the checkout"
+            )));
+        }
         (FileMode::Symlink, target.as_os_str().as_bytes().to_vec())
     } else if metadata.is_file() {
         // Git keeps only whether the owner may execute a file.
@@ -254,6 +260,18 @@ fn entry(checkout: &Path, path: &str, export: Option<&Path>) -> Result<FileEntry
         mode,
         digest: Some(digest(&bytes)),
     })
+}
+
+/// Whether the link at `full` stays inside `checkout`, a real path. Only its
+/// target's text is an input, so what it reaches must be in the key too: a
+/// relative target, resolved through any links on the way, must land inside;
+/// an absolute one never counts, as an export would still point at it.
+fn stays_inside(checkout: &Path, full: &Path, target: &Path) -> bool {
+    let Some(parent) = full.parent() else {
+        return false;
+    };
+    !target.is_absolute()
+        && crate::ledger::real(&parent.join(target)).is_ok_and(|real| real.starts_with(checkout))
 }
 
 /// Writes a file or link at `path` under `root`, making its directories, and
