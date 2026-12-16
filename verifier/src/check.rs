@@ -232,27 +232,30 @@ impl<'a> Inputs<'a> {
             untracked,
             toolchain: self.toolchain()?,
             lockfile: of(json!({"path": self.config.lockfile, "digest": lockfile})),
-            parcel_desk: self.parcel_desk(),
+            parcel_desk: self.parcel_desk()?,
         })
     }
 
     /// The pin, and the digest of the files of the clone it names: the checks
-    /// run from there. A clone that cannot be read gives a value of its own.
-    fn parcel_desk(&self) -> String {
+    /// run from there. A clone that cannot be read is refused, naming it, since
+    /// no fixed value could show a later change to it.
+    fn parcel_desk(&self) -> Result<String, Vec<Problem>> {
         let pin = self.config.parcel_desk.as_ref();
-        let clone = pin.and_then(|pin| pin.clone.as_deref()).map(|clone| {
-            let files = Git::open(clone)
-                .map_err(|problem| vec![problem])
-                .and_then(|git| inventory::eligible(&git, &[], None));
-            match files {
-                Ok((files, _)) => json!(workspace_digest(&files)),
-                Err(problems) => {
-                    let kinds: Vec<_> = problems.iter().map(|problem| &problem.kind).collect();
-                    json!({"unreadable": kinds})
-                }
+        let files = match pin.and_then(|pin| pin.clone.as_deref()) {
+            None => None,
+            Some(clone) => {
+                let named = |mut problem: Problem| {
+                    let detail = &problem.detail;
+                    problem.detail = format!("the parcel-desk clone {}: {detail}", clone.display());
+                    problem
+                };
+                let git = Git::open(clone).map_err(|problem| vec![named(problem)])?;
+                let (files, _) = inventory::eligible(&git, &[], None)
+                    .map_err(|problems| problems.into_iter().map(named).collect::<Vec<_>>())?;
+                Some(workspace_digest(&files))
             }
-        });
-        of(json!({"pin": pin, "files": clone}))
+        };
+        Ok(of(json!({"pin": pin, "files": files})))
     }
 
     /// The verification key of a step's check over measured inputs.

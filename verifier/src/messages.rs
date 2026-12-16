@@ -806,8 +806,9 @@ pub enum ProblemKind {
     NotACheckout,
     /// A base that names no commit in the checkout.
     UnknownBase,
-    /// A file the inventory cannot count: a nested repository, a submodule or
-    /// a path that is not UTF-8.
+    /// A file the inventory cannot count: a nested repository, a submodule, a
+    /// path that is not UTF-8, or a link that is absolute or leaves the
+    /// checkout.
     UnsupportedFile,
     /// A Git command failed or timed out.
     GitFailed,

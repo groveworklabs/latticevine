@@ -17,7 +17,7 @@ from uuid import uuid4
 import pytest
 from verifier_replies import PLAN, accept, configure, fake, run_check, verifier
 
-from latticevine.parcel_desk import COMMIT, git
+from latticevine.parcel_desk import COMMIT, TAG, git
 from latticevine.verifier import find_verifier
 from latticevine.workflow import nickname_config
 
@@ -534,3 +534,56 @@ def test_an_explicit_ledger_inside_the_checkout_is_refused(
     refused(Path("../ledger"))
     assert sorted(path.name for path in checkout.iterdir()) == before
     assert not (checkout / "src" / "ledger").exists()
+
+
+def test_a_clone_the_verifier_cannot_read_is_refused_not_ignored(
+    tmp_path: Path, checkout: Path, ledger: Path, own_clone: Path
+) -> None:
+    worktree = tmp_path / "worktree"
+    git("worktree", "add", "--quiet", "--detach", str(worktree), "HEAD", cwd=own_clone)
+    pin = {"tag": TAG, "commit": COMMIT, "clone": str(worktree)}
+    config = configure(tmp_path, {"store-nickname": fake("pass")}, parcel_desk=pin)
+    base = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
+
+    def refused(reply: dict[str, Any]) -> None:
+        assert reply["message"] == "refusal/v1", reply
+        [problem] = reply["problems"]
+        assert problem["kind"] == "not_a_checkout"
+        assert problem["detail"].startswith(f"the parcel-desk clone {worktree}")
+
+    refused(run_check(config, ledger, checkout)[1])
+    inspect: list[str | Path] = ["--config", config, "--base", base, "--ledger", ledger]
+    refused(verifier("refusal/v1", "status", *inspect, checkout)[1])
+    # The refused check recorded nothing, and left no attempt behind.
+    assert kinds(ledger) == ["plan_accepted"]
+    assert list((ledger / "attempts").iterdir()) == []
+
+
+def case_insensitive(directory: Path) -> bool:
+    probe = directory / "case-probe"
+    probe.touch()
+    try:
+        return (directory / "CASE-PROBE").exists()
+    finally:
+        probe.unlink()
+
+
+def test_a_case_only_rename_lists_the_file_once_and_its_checks_run(
+    tmp_path: Path, checkout: Path, ledger: Path
+) -> None:
+    if not case_insensitive(checkout):
+        pytest.skip("this file system tells names apart by case")
+    config = configure(tmp_path, {"store-nickname": fake("pass")})
+    base = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
+    zones = checkout / "src" / "parcel_desk" / "zones.py"
+    zones.rename(zones.with_name("Zones.py"))  # a plain rename, as a file tool makes
+    # The checkout's own Git, which knows its file system, sees no change.
+    assert git("status", "--porcelain", cwd=checkout) == b""
+
+    args: list[str | Path] = ["--config", config, "--base", base, checkout]
+    code, reply = verifier("inventory/v1", "inventory", *args)
+    assert code == 0
+    zones_path = "src/parcel_desk/zones.py"
+    named = [f["path"] for f in reply["files"] if f["path"].lower() == zones_path]
+    assert named == [zones_path]
+    assert finished(run_check(config, ledger, checkout)[1])["verdict"] == "pass"

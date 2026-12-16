@@ -55,6 +55,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 6. **Eligible inputs are defined inside the checkout.** [G3]
    - Count tracked files and untracked files that no in-tree `.gitignore` excludes, less the configured exclusion list. Never use `--exclude-standard`, `.git/info/exclude` or a user's global excludes.
    - A check runs only on these files: the verifier exports them into the attempt directory as it digests them, and `{checkout}` names that copy. A file an in-tree `.gitignore` hides is not an input, and no check sees it.
+   - A link counts by its target's text, so it is refused unless its target is relative and stays inside the checkout.
    - Scoped reuse works only through a declared dependency map and is off by default.
 
    Prevents a file hidden from the inventory, a check using a file outside its key, and two users getting different digests for the same files.
@@ -70,7 +71,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 10. **Never touch the checkout's Git state.** [G5]
     - Every Git command runs on a private Git directory outside the checkout (`GIT_DIR`), with the checkout as its work tree (`GIT_WORK_TREE`).
     - In it, `GIT_INDEX_FILE` points at a private copy of the index, and `GIT_OBJECT_DIRECTORY` at a private object directory that reads the checkout's objects as alternates. A private index alone is not enough: `git add --intent-to-add` writes the empty blob into `.git/objects`.
-    - Nothing else in the checkout's `.git` reaches Git: no configuration, attributes, excludes, hooks or refs. System and global configuration and `core.fsmonitor` are off too. A base is therefore given as a commit ID.
+    - Nothing else in the checkout's `.git` reaches Git: no configuration, attributes, excludes, hooks or refs, and the private index keeps no assume-unchanged or skip-worktree flag. System and global configuration and attribute files, and `core.fsmonitor`, are off too. The verifier sets `core.ignorecase` itself, from whether the checkout's file system ignores case, as `git init` finds it. A base is therefore given as a commit ID.
     - Diffs use `--binary --full-index --no-renames --no-ext-diff --no-textconv`.
     - Status, the handoff and the evidence bundle write no ledger event.
 
