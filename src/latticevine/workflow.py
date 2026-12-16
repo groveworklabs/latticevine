@@ -411,11 +411,12 @@ def _build(
     return graph.compile(checkpointer=checkpointer)
 
 
-def nickname_config(clone: Path) -> dict[str, object]:
+def nickname_config(clone: Path) -> dict[str, Any]:
     """The verifier's configuration for the nickname plan's checks, run from
-    the pinned parcel-desk clone."""
+    the pinned parcel-desk clone, whose files every key covers."""
     # Absolute: each check runs from its own attempt directory.
-    runner = clone.resolve() / "fixtures" / "nickname" / "run_check.py"
+    clone = clone.resolve()
+    runner = clone / "fixtures" / "nickname" / "run_check.py"
     commands = {
         check: {
             "version": "1",
@@ -431,7 +432,11 @@ def nickname_config(clone: Path) -> dict[str, object]:
         "message": "verifier_config/v1",
         "exclude": [".venv/", "__pycache__/"],
         "lockfile": "uv.lock",
-        "parcel_desk": {"tag": parcel_desk.TAG, "commit": parcel_desk.COMMIT},
+        "parcel_desk": {
+            "tag": parcel_desk.TAG,
+            "commit": parcel_desk.COMMIT,
+            "clone": str(clone),
+        },
         "environment": ["PATH", "HOME", "UV_CACHE_DIR", "UV_OFFLINE"],
         "toolchain": [[sys.executable, "--version"], ["uv", "--version"]],
         "commands": commands,
@@ -525,6 +530,18 @@ def run(
     return cast(State, final)
 
 
+def _clone(config: Path) -> Path:
+    """The parcel-desk clone the run's configuration names."""
+    try:
+        clone = json.loads(config.read_text(encoding="utf-8"))["parcel_desk"]["clone"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise parcel_desk.ParcelDeskError(
+            f"{config} names no parcel-desk clone to verify ({error!r}); "
+            "start a new run"
+        ) from None
+    return Path(clone)
+
+
 def resume(
     checkout: Path,
     base: str,
@@ -548,6 +565,7 @@ def resume(
     state the run ended in.
     """
     config = workdir / "verifier.json"
+    parcel_desk.verify(_clone(config))
     where: list[str | Path] = ["--ledger", ledger] if ledger else []
     args: list[str | Path] = ["--config", config, "--base", base, *where, checkout]
     handoff: str = call("handoff/v1", "handoff", *args)["markdown"]

@@ -47,7 +47,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
    Prevents guessing about an interrupted check, and two checks racing in one checkout.
 4. **An unconfirmed dispatch stops for a human.** [G2] A `publish_preview` with no answer for its operation ID routes to review. Never retry it under a new operation ID while the original outcome is unknown. Prevents a second preview after a lost response.
 5. **Every input a check depends on is in its key.** [G3]
-   - The key covers the command and its version, the toolchain with the Git version, the lockfile, the pinned `parcel-desk` tag and commit, the verifier's configuration, the declared environment variables and the eligible workspace files.
+   - The key covers the command and its version, the toolchain with the Git version, the lockfile, the pinned `parcel-desk` tag and commit with the files of the clone the checks run from, the verifier's configuration, the declared environment variables and the eligible workspace files.
    - Each ingredient keeps its own recorded digest, and a new input is added to the key in the same change.
    - Checks see only their declared environment variables.
 

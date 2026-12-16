@@ -155,7 +155,7 @@ The ledger is an append-only table of events, each with a sequence number, a tim
   - the plan digest and the step;
   - the command's name and version;
   - the toolchain fingerprint, including the Git version;
-  - the lockfile digest and the pinned `parcel-desk` tag and commit;
+  - the lockfile digest, and the pinned `parcel-desk` tag and commit with the files of the clone the checks run from;
   - the verifier's configuration and the declared environment variables;
   - the workspace digest.
 

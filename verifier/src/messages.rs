@@ -3,6 +3,7 @@
 //! from its type here: run `make schemas`, never edit a schema by hand.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -214,13 +215,19 @@ impl VerifierConfig {
     pub const MARKER: &str = "verifier_config/v1";
 }
 
-/// A pinned release: its tag and the commit the tag names.
+/// A pinned release: its tag, the commit the tag names, and the clone the
+/// checks run from.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Pin {
     pub tag: String,
     #[schemars(pattern("^[0-9a-f]{40}$"))]
     pub commit: String,
+    /// The clone's top directory. Every verification key covers its files,
+    /// counted as a checkout's eligible files are, so a change to them makes
+    /// evidence stale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone: Option<PathBuf>,
 }
 
 /// A check in the registry. Unknown fields are refused.
@@ -670,7 +677,8 @@ pub struct Ingredients {
     /// The lockfile's path and bytes.
     #[schemars(pattern(DIGEST_PATTERN))]
     pub lockfile: String,
-    /// The pinned `parcel-desk` tag and commit.
+    /// The pinned `parcel-desk` tag and commit, and the files of the clone
+    /// the checks run from.
     #[schemars(pattern(DIGEST_PATTERN))]
     pub parcel_desk: String,
     /// The verifier's configuration, less its command registry.

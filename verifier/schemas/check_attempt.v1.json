@@ -173,7 +173,7 @@
           "pattern": "^sha256:[0-9a-f]{64}$"
         },
         "parcel_desk": {
-          "description": "The pinned `parcel-desk` tag and commit.",
+          "description": "The pinned `parcel-desk` tag and commit, and the files of the clone\nthe checks run from.",
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
         },

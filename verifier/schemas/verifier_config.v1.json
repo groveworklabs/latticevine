@@ -112,9 +112,16 @@
       ]
     },
     "Pin": {
-      "description": "A pinned release: its tag and the commit the tag names.",
+      "description": "A pinned release: its tag, the commit the tag names, and the clone the\nchecks run from.",
       "type": "object",
       "properties": {
+        "clone": {
+          "description": "The clone's top directory. Every verification key covers its files,\ncounted as a checkout's eligible files are, so a change to them makes\nevidence stale.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "commit": {
           "type": "string",
           "pattern": "^[0-9a-f]{40}$"
