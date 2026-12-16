@@ -125,6 +125,10 @@ enum Command {
         /// The base commit the patch starts from.
         #[arg(long)]
         base: String,
+        /// Also write the patch's bytes, which `patch_digest` digests, to
+        /// this file, outside the checkout.
+        #[arg(long)]
+        patch_to: Option<PathBuf>,
         /// The checkout's top directory.
         checkout: PathBuf,
     },
@@ -261,9 +265,10 @@ fn main() -> ExitCode {
         Command::Inventory {
             config,
             base,
+            patch_to,
             checkout,
         } => read::<VerifierConfig>(&config, VerifierConfig::MARKER)
-            .and_then(|config| inventory::inventory(&checkout, &base, &config))
+            .and_then(|config| inventory::inventory(&checkout, &base, &config, patch_to.as_deref()))
             .map(|inventory| json(&inventory)),
     };
     match reply {

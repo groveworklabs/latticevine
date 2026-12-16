@@ -1,6 +1,7 @@
 """The `latticevine` command line."""
 
 import argparse
+import json
 import os
 import re
 import sqlite3
@@ -127,6 +128,13 @@ def main(argv: list[str] | None = None) -> int:
         required=True,
         help="the run's directory, which holds the preview tool's store",
     )
+    previews = commands.add_parser(
+        "previews",
+        help="print the preview tool's listing, in preview_listing/v1, or with "
+        "--operation the patch copy a preview renders",
+    )
+    previews.add_argument("--workdir", type=Path, required=True)
+    previews.add_argument("--operation", type=operation, metavar="OPERATION_ID")
     args = parser.parse_args(argv)
 
     try:
@@ -182,6 +190,15 @@ def main(argv: list[str] | None = None) -> int:
                 f"recorded: {args.reviewer} decided {args.outcome} on operation "
                 f"{args.operation_id} for patch {args.patch_digest}"
             )
+        elif args.command == "previews":
+            store = args.workdir / "previews.sqlite"
+            if args.operation is None:
+                print(json.dumps(preview.listing(store), indent=2))
+            elif (copy := preview.patch(store, args.operation)) is None:
+                print(f"latticevine: no preview for {args.operation}", file=sys.stderr)
+                return 1
+            else:
+                sys.stdout.buffer.write(copy)
         else:
             parser.print_help()
     except (
@@ -216,8 +233,10 @@ def outcome(final: workflow.State, workdir: Path) -> int:
             f"decide with: latticevine review {operation} --patch-digest {patch} "
             f"--approve|--reject --reviewer NAME --workdir {workdir}"
         )
-    else:
-        print(f"approved: operation {operation}, patch {patch}")
+    elif (preview_id := final.get("preview_id")) is not None:
+        print(
+            f"published: preview {preview_id} for operation {operation}, patch {patch}"
+        )
     return 0
 
 

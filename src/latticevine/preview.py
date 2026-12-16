@@ -1,16 +1,20 @@
 """The bundled review stub and preview tool's store: the authority for what a
-reviewer decided and, from #16, whether a preview was written. Only this
+reviewer decided and whether a preview was written. Only this
 module writes it, with the standard library's SQLite.
 
 Each schema change is the next numbered migration; a merged one is never
 edited. Decisions are append-only.
 """
 
+import hashlib
+import json
 import sqlite3
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 Outcome = Literal["approve", "reject"]
 
@@ -30,6 +34,22 @@ MIGRATIONS = [
     BEGIN SELECT RAISE(ABORT, 'a review decision is never updated'); END;
     CREATE TRIGGER decisions_are_never_deleted BEFORE DELETE ON decisions
     BEGIN SELECT RAISE(ABORT, 'a review decision is never deleted'); END;
+    """,
+    """
+    -- 2: at most one preview per operation, with the patch copy it renders
+    -- and the request digest a retry must match; never updated or deleted.
+    CREATE TABLE previews (
+        operation_id TEXT PRIMARY KEY,
+        preview_id TEXT NOT NULL UNIQUE,
+        patch_digest TEXT NOT NULL CHECK (patch_digest GLOB 'sha256:*'),
+        request_digest TEXT NOT NULL CHECK (request_digest GLOB 'sha256:*'),
+        patch BLOB NOT NULL,
+        written_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    ) STRICT;
+    CREATE TRIGGER previews_are_never_updated BEFORE UPDATE ON previews
+    BEGIN SELECT RAISE(ABORT, 'a preview is never updated'); END;
+    CREATE TRIGGER previews_are_never_deleted BEFORE DELETE ON previews
+    BEGIN SELECT RAISE(ABORT, 'a preview is never deleted'); END;
     """,
 ]
 
@@ -94,3 +114,144 @@ def decision(path: Path, operation_id: str, patch_digest: str) -> dict[str, str]
     ]
     standing = rejected or approved
     return standing[0] if standing else None
+
+
+@dataclass(frozen=True)
+class Current:
+    """What the verifier says now: whether every step is verified, and the
+    patch's digest and bytes."""
+
+    verified: bool
+    patch_digest: str
+    patch: bytes
+
+
+@dataclass(frozen=True)
+class Published:
+    """A preview written, now or by an earlier delivery of the same request."""
+
+    preview_id: str
+
+
+@dataclass(frozen=True)
+class Expired:
+    """The approved patch is no longer the patch, or no longer a current pass:
+    the proposal expires, and nothing is written."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class Refused:
+    """No approval for this exact patch, a rejection, or another request
+    under the operation ID: nothing is written."""
+
+    reason: str
+
+
+def request_digest(operation_id: str, patch_digest: str, evidence_digest: str) -> str:
+    """The digest a retry must match: the operation ID and the approved patch
+    and evidence digests, all checkpointed before the first delivery."""
+    request = {
+        "operation_id": operation_id,
+        "patch_digest": patch_digest,
+        "evidence_digest": evidence_digest,
+    }
+    text = json.dumps(request, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def publish(
+    path: Path,
+    operation_id: str,
+    patch_digest: str,
+    evidence_digest: str,
+    current: Callable[[], Current],
+) -> Published | Expired | Refused:
+    """publish_preview, by Briarhedge's dispatch rule, in one transaction.
+
+    A preview already written for the operation is returned to a retry with
+    the same request digest, and another request is refused. Otherwise it
+    needs an approval of this exact patch and no rejection; then it asks the
+    verifier again, through `current`, and expires the proposal unless the
+    patch is unchanged and every step is verified. Only then does it store the
+    preview, its patch copy and the request digest, under the operation ID.
+    """
+    request = request_digest(operation_id, patch_digest, evidence_digest)
+    with store(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            outcome = _publish(connection, operation_id, patch_digest, request, current)
+        except BaseException:
+            connection.execute("ROLLBACK")
+            raise
+        connection.execute("COMMIT")
+    return outcome
+
+
+def _publish(
+    connection: sqlite3.Connection,
+    operation_id: str,
+    patch_digest: str,
+    request: str,
+    current: Callable[[], Current],
+) -> Published | Expired | Refused:
+    written = connection.execute(
+        "SELECT preview_id, request_digest FROM previews WHERE operation_id = ?",
+        (operation_id,),
+    ).fetchone()
+    if written is not None:
+        if written[1] == request:
+            return Published(written[0])
+        return Refused(
+            f"operation {operation_id} already has a preview for another request"
+        )
+    outcomes = connection.execute(
+        "SELECT outcome FROM decisions WHERE operation_id = ? AND"
+        " (outcome = 'reject' OR patch_digest = ?)",
+        (operation_id, patch_digest),
+    ).fetchall()
+    if ("reject",) in outcomes:
+        return Refused(f"operation {operation_id} was rejected: a rejection is final")
+    if ("approve",) not in outcomes:
+        return Refused(
+            f"operation {operation_id} has no approval for patch {patch_digest}"
+        )
+    now = current()
+    if now.patch_digest != patch_digest:
+        return Expired(
+            f"the patch is now {now.patch_digest}, not the {patch_digest} approved"
+        )
+    if not now.verified:
+        return Expired("the verifier no longer finds every step verified")
+    preview_id = str(uuid.uuid4())
+    connection.execute(
+        "INSERT INTO previews"
+        " (operation_id, preview_id, patch_digest, request_digest, patch)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (operation_id, preview_id, patch_digest, request, now.patch),
+    )
+    return Published(preview_id)
+
+
+def listing(path: Path) -> dict[str, Any]:
+    """The read-only listing, in `preview_listing/v1` as pinned: each committed
+    preview's operation ID, preview ID and patch digest, from the stored rows."""
+    with store(path) as connection:
+        rows = connection.execute(
+            "SELECT operation_id, preview_id, patch_digest FROM previews"
+            " ORDER BY operation_id, preview_id"
+        ).fetchall()
+    keys = ("operation_id", "preview_id", "patch_digest")
+    previews = [dict(zip(keys, row, strict=True)) for row in rows]
+    return {"message": "preview_listing/v1", "previews": previews}
+
+
+def patch(path: Path, operation_id: str) -> bytes | None:
+    """The stored copy of an operation's previewed patch, which the preview is
+    rendered from."""
+    with store(path) as connection:
+        row = connection.execute(
+            "SELECT patch FROM previews WHERE operation_id = ?", (operation_id,)
+        ).fetchone()
+    return None if row is None else bytes(row[0])
