@@ -70,7 +70,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 10. **Never touch the checkout's Git state.** [G5]
     - Every Git command runs on a private Git directory outside the checkout (`GIT_DIR`), with the checkout as its work tree (`GIT_WORK_TREE`).
     - In it, `GIT_INDEX_FILE` points at a private copy of the index, and `GIT_OBJECT_DIRECTORY` at a private object directory that reads the checkout's objects as alternates. A private index alone is not enough: `git add --intent-to-add` writes the empty blob into `.git/objects`.
-    - Nothing else in the checkout's `.git` reaches Git: no configuration, attributes, excludes, hooks or refs. System and global configuration and `core.fsmonitor` are off too. A base is therefore given as a commit ID.
+    - Nothing else in the checkout's `.git` reaches Git: no configuration, attributes, excludes, hooks or refs, and the private index keeps no assume-unchanged or skip-worktree flag. System and global configuration and attribute files, and `core.fsmonitor`, are off too. A base is therefore given as a commit ID.
     - Diffs use `--binary --full-index --no-renames --no-ext-diff --no-textconv`.
     - Status, the handoff and the evidence bundle write no ledger event.
 

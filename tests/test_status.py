@@ -316,6 +316,16 @@ def test_the_evidence_digest_follows_the_inputs_and_not_the_attempts(
     assert status(config, ledger, checkout)["evidence_digest"] != first
 
 
+def patch(config: Path, checkout: Path, to: Path) -> tuple[str, bytes]:
+    """The patch's digest, and its bytes as the verifier writes them to `to`."""
+    inventory: list[str | Path] = ["--config", config, "--base", base(checkout)]
+    code, reply = verifier(
+        "inventory/v1", "inventory", *inventory, "--patch-to", to, checkout
+    )
+    assert code == 0
+    return reply["patch_digest"], to.read_bytes()
+
+
 def test_the_checkouts_git_directory_changes_nothing_the_verifier_does(
     checkout: Path, ledger: Path, tmp_path: Path
 ) -> None:
@@ -324,15 +334,7 @@ def test_the_checkouts_git_directory_changes_nothing_the_verifier_does(
     with (checkout / orders).open("a") as file:
         file.write("# an edit to show\n")
     (checkout / "notes.txt").write_bytes(b"one\r\ntwo\r\n")
-
-    def patch(to: Path) -> tuple[str, bytes]:
-        inventory: list[str | Path] = ["--config", config, "--base", base(checkout)]
-        inventory += ["--patch-to", to]
-        code, reply = verifier("inventory/v1", "inventory", *inventory, checkout)
-        assert code == 0
-        return reply["patch_digest"], to.read_bytes()
-
-    digest, plain = patch(tmp_path / "plain.patch")
+    digest, plain = patch(config, checkout, tmp_path / "plain.patch")
     assert b"+# an edit to show" in plain
 
     # Settings in .git, which is neither an eligible input nor in the patch:
@@ -360,10 +362,42 @@ def test_the_checkouts_git_directory_changes_nothing_the_verifier_does(
 
     before = snapshot()
 
-    assert patch(tmp_path / "planted.patch") == (digest, plain)
+    assert patch(config, checkout, tmp_path / "planted.patch") == (digest, plain)
     edits = status(config, ledger, checkout)["edits"]
     assert {"path": orders, "change": "modified"} in edits
     assert "orders.py" in handoff(config, ledger, checkout)
 
     assert not marker.exists()
     assert snapshot() == before
+
+
+@pytest.mark.parametrize(
+    "setting", ["assume-unchanged", "skip-worktree", "both flags", "user attributes"]
+)
+def test_the_patch_depends_only_on_the_eligible_files_and_the_base(
+    checkout: Path,
+    ledger: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+) -> None:
+    config = configure(tmp_path, FAKES)
+    orders = "src/parcel_desk/orders.py"
+    with (checkout / orders).open("a") as file:
+        file.write("# an edit to show\n")
+    digest, plain = patch(config, checkout, tmp_path / "plain.patch")
+    assert b"+# an edit to show" in plain
+
+    # Index flags in the checkout, or an attribute file outside it: neither is
+    # an eligible file, so neither may change the patch or the edits.
+    if setting == "user attributes":
+        (tmp_path / "xdg" / "git").mkdir(parents=True)
+        (tmp_path / "xdg" / "git" / "attributes").write_text("*.py -diff\n")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for flag in ("assume-unchanged", "skip-worktree"):
+        if setting in (flag, "both flags"):
+            git("update-index", f"--{flag}", orders, cwd=checkout)
+
+    assert patch(config, checkout, tmp_path / "flagged.patch") == (digest, plain)
+    edits = status(config, ledger, checkout)["edits"]
+    assert {"path": orders, "change": "modified"} in edits
