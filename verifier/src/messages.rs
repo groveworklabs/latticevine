@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 pub const NAME_PATTERN: &str = "^[a-z0-9]+(-[a-z0-9]+)*$";
 /// A SHA-256 digest, as the shared contract writes every digest.
 pub const DIGEST_PATTERN: &str = "^sha256:[0-9a-f]{64}$";
+/// A UUID in its canonical lowercase form, as request and thread IDs are written.
+pub const UUID_PATTERN: &str = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
 /// The SHA-256 digest of bytes, written as `DIGEST_PATTERN` requires.
 pub fn digest(bytes: &[u8]) -> String {
@@ -137,6 +139,12 @@ pub struct Problem {
     pub detail: String,
 }
 
+impl From<Problem> for Vec<Problem> {
+    fn from(problem: Problem) -> Self {
+        vec![problem]
+    }
+}
+
 impl Problem {
     pub fn new(kind: ProblemKind, steps: &[&str], detail: String) -> Self {
         let mut steps: Vec<String> = steps.iter().map(|&step| step.to_owned()).collect();
@@ -230,6 +238,62 @@ pub enum FileMode {
     Deleted,
 }
 
+/// The ledger's events, oldest first: the reply to `events`, which writes
+/// nothing.
+#[derive(Serialize, JsonSchema)]
+pub struct LedgerEvents {
+    /// The message marker.
+    #[schemars(extend("const" = LedgerEvents::MARKER))]
+    message: &'static str,
+    pub events: Vec<Event>,
+}
+
+impl LedgerEvents {
+    pub const MARKER: &str = "ledger_events/v1";
+
+    pub fn new(events: Vec<Event>) -> Self {
+        Self {
+            message: Self::MARKER,
+            events,
+        }
+    }
+}
+
+/// One event of the ledger.
+#[derive(Serialize, JsonSchema)]
+pub struct Event {
+    /// The event's place in the ledger: 1 for the first, then one more for each.
+    #[schemars(range(min = 1))]
+    pub sequence: i64,
+    /// When it was recorded, in UTC to the millisecond, such as
+    /// `2026-12-15T09:30:00.000Z`.
+    pub recorded_at: String,
+    /// The ID of the write request that recorded it.
+    #[schemars(pattern(UUID_PATTERN))]
+    pub request_id: String,
+    #[serde(flatten)]
+    pub record: Record,
+}
+
+/// What an event records, by its kind.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Record {
+    /// A plan accepted for a thread, recorded before the thread first runs.
+    PlanAccepted {
+        /// The thread the plan is for: one feature in one checkout.
+        #[schemars(pattern(UUID_PATTERN))]
+        thread_id: String,
+        #[schemars(pattern(DIGEST_PATTERN))]
+        plan_digest: String,
+        /// Every step ID once, each after its prerequisites.
+        order: Vec<String>,
+        /// The plan's steps in canonical form, sorted by ID: their
+        /// prerequisites are the plan's dependency edges.
+        steps: Vec<Step>,
+    },
+}
+
 /// What kind of problem a refusal names.
 #[derive(Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -257,6 +321,14 @@ pub enum ProblemKind {
     UnsupportedFile,
     /// A Git command failed or timed out.
     GitFailed,
+    /// A request ID already recorded for a different request.
+    RequestConflict,
+    /// The ledger's lock is held: a check, or another write command, is running.
+    LedgerLocked,
+    /// No ledger exists where one was looked for, or none can be found.
+    NoLedger,
+    /// The ledger could not be opened, read or written.
+    LedgerFailed,
 }
 
 #[cfg(test)]
@@ -268,7 +340,9 @@ mod tests {
 
     use schemars::schema_for;
 
-    use super::{Inventory, Plan, PlanAccepted, Refusal, VerifierConfig, VerifierVersion};
+    use super::{
+        Inventory, LedgerEvents, Plan, PlanAccepted, Refusal, VerifierConfig, VerifierVersion,
+    };
 
     /// Regenerates each schema and fails if the committed file differs, or if
     /// a committed file belongs to no message. With `LATTICEVINE_WRITE_SCHEMAS`
@@ -286,6 +360,7 @@ mod tests {
             (Refusal::MARKER, schema_for!(Refusal)),
             (VerifierConfig::MARKER, schema_for!(VerifierConfig)),
             (Inventory::MARKER, schema_for!(Inventory)),
+            (LedgerEvents::MARKER, schema_for!(LedgerEvents)),
         ];
         for (marker, schema) in messages {
             // "verifier_version/v1" is kept as "verifier_version.v1.json".

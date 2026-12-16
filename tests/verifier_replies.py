@@ -18,8 +18,8 @@ def schema(marker: str) -> dict[str, Any]:
     return loaded
 
 
-def verifier(marker: str, *args: str | Path) -> tuple[int, dict[str, Any]]:
-    """Run the verifier, and check that it answers `marker`, valid by its schema."""
+def answer(*args: str | Path) -> tuple[int, dict[str, Any]]:
+    """Run the verifier, and check its reply is valid by its message's schema."""
     done = subprocess.run(
         [find_verifier(), *args],
         capture_output=True,
@@ -29,6 +29,12 @@ def verifier(marker: str, *args: str | Path) -> tuple[int, dict[str, Any]]:
         check=False,
     )
     reply: dict[str, Any] = json.loads(done.stdout)
-    assert reply["message"] == marker, reply
-    jsonschema.validate(reply, schema(marker))
+    jsonschema.validate(reply, schema(reply["message"]))
     return done.returncode, reply
+
+
+def verifier(marker: str, *args: str | Path) -> tuple[int, dict[str, Any]]:
+    """Run the verifier, and check that it answers `marker`, valid by its schema."""
+    status, reply = answer(*args)
+    assert reply["message"] == marker, reply
+    return status, reply

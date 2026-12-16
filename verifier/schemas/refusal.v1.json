@@ -105,6 +105,26 @@
           "description": "A Git command failed or timed out.",
           "type": "string",
           "const": "git_failed"
+        },
+        {
+          "description": "A request ID already recorded for a different request.",
+          "type": "string",
+          "const": "request_conflict"
+        },
+        {
+          "description": "The ledger's lock is held: a check, or another write command, is running.",
+          "type": "string",
+          "const": "ledger_locked"
+        },
+        {
+          "description": "No ledger exists where one was looked for, or none can be found.",
+          "type": "string",
+          "const": "no_ledger"
+        },
+        {
+          "description": "The ledger could not be opened, read or written.",
+          "type": "string",
+          "const": "ledger_failed"
         }
       ]
     }

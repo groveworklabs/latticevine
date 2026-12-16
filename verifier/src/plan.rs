@@ -27,13 +27,7 @@ pub fn accept(plan: &Plan) -> Result<PlanAccepted, Vec<Problem>> {
         )]);
     }
 
-    // The canonical form: steps by ID and prerequisites sorted, so the order of
-    // either in the file changes neither the step order nor the digest.
-    let mut canonical = plan.clone();
-    canonical.steps.sort_by(|a, b| a.id.cmp(&b.id));
-    for step in &mut canonical.steps {
-        step.prerequisites.sort();
-    }
+    let canonical = canonical(plan);
 
     let mut problems = Vec::new();
     let mut graph = DiGraph::<&str, ()>::new();
@@ -102,6 +96,17 @@ pub fn accept(plan: &Plan) -> Result<PlanAccepted, Vec<Problem>> {
 
     let bytes = serde_json::to_vec(&canonical).expect("a plan always serializes");
     Ok(PlanAccepted::new(digest(&bytes), order))
+}
+
+/// The plan's canonical form: steps by ID and prerequisites sorted, so the
+/// order of either in the file changes neither the step order nor the digest.
+pub fn canonical(plan: &Plan) -> Plan {
+    let mut canonical = plan.clone();
+    canonical.steps.sort_by(|a, b| a.id.cmp(&b.id));
+    for step in &mut canonical.steps {
+        step.prerequisites.sort();
+    }
+    canonical
 }
 
 /// Whether name matches `messages::NAME_PATTERN`.
