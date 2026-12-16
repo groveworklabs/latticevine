@@ -15,7 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from verifier_replies import accept, configure, fake, run_check, verifier
+from verifier_replies import PLAN, accept, configure, fake, run_check, verifier
 
 from latticevine.parcel_desk import COMMIT, git
 from latticevine.verifier import find_verifier
@@ -452,3 +452,85 @@ def test_a_change_to_the_clone_after_a_pass_makes_the_evidence_stale(
     assert check["state"] == "stale"
     assert check["stale"]["ingredients"] == ["parcel_desk"]
     assert finished(run_check(config, ledger, checkout)[1])["verdict"] != "pass"
+
+
+def test_a_relative_ledger_gives_what_its_absolute_form_gives(
+    tmp_path: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    relative, absolute = Path("ledger"), tmp_path / "ledger"
+    accept(relative)
+    config = configure(tmp_path, {"store-nickname": fake("pass")})
+    base = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
+
+    # The check runs from its attempt directory, and still finds its report.
+    passed = finished(run_check(config, relative, checkout)[1])
+    assert (passed["verdict"], passed["reasons"]) == ("pass", [])
+    request: list[str | Path] = ["save-progress", "--request-id", str(uuid4())]
+    assert (
+        verifier("progress_saved/v1", *request, "--ledger", relative, "--note", "n")[0]
+        == 0
+    )
+
+    for marker, command in [("status/v1", "status"), ("handoff/v1", "handoff")]:
+
+        def ask(ledger: Path, marker: str = marker, command: str = command) -> Any:
+            args: list[str | Path] = ["--config", config, "--base", base]
+            code, reply = verifier(marker, command, *args, "--ledger", ledger, checkout)
+            assert code == 0
+            return reply
+
+        assert ask(relative) == ask(absolute)
+    # Nothing can resolve a `..` after a directory that does not exist.
+    ids = ["--request-id", str(uuid4()), "--thread-id", str(uuid4())]
+    unresolved = Path("missing") / ".." / "other"
+    code, reply = verifier(
+        "refusal/v1", "accept-plan", *ids, "--ledger", unresolved, PLAN
+    )
+    assert (code, [p["kind"] for p in reply["problems"]]) == (1, ["no_ledger"])
+    assert not (tmp_path / "missing").exists()
+    assert not (tmp_path / "other").exists()
+    events = [
+        verifier("ledger_events/v1", "events", "--ledger", ledger)[1]
+        for ledger in (relative, absolute)
+    ]
+    assert events[0] == events[1]
+    assert [e["kind"] for e in events[0]["events"]] == [
+        "plan_accepted",
+        "check_started",
+        "check_finished",
+        "progress_saved",
+    ]
+
+
+def test_an_explicit_ledger_inside_the_checkout_is_refused(
+    tmp_path: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = configure(tmp_path, {"store-nickname": fake("pass")})
+    base = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
+    link = tmp_path / "link"
+    link.symlink_to(checkout)
+    before = sorted(path.name for path in checkout.iterdir())
+
+    def refused(ledger: Path) -> None:
+        ids = ["--request-id", str(uuid4()), "--thread-id", str(uuid4())]
+        where: list[str | Path] = ["--ledger", ledger, "--checkout", checkout]
+        code, reply = verifier("refusal/v1", "accept-plan", *ids, *where, PLAN)
+        assert (code, [p["kind"] for p in reply["problems"]]) == (1, ["no_ledger"])
+        assert (
+            run_check(config, ledger, checkout)[1]["problems"][0]["kind"] == "no_ledger"
+        )
+        inspect: list[str | Path] = ["--config", config, "--base", base]
+        for command in ("status", "handoff"):
+            code, reply = verifier(
+                "refusal/v1", command, *inspect, "--ledger", ledger, checkout
+            )
+            assert (code, [p["kind"] for p in reply["problems"]]) == (1, ["no_ledger"])
+
+    refused(checkout / "ledger")
+    refused(link / "deeper" / "ledger")
+    monkeypatch.chdir(checkout / "src")
+    refused(Path("ledger"))
+    refused(Path("../ledger"))
+    assert sorted(path.name for path in checkout.iterdir()) == before
+    assert not (checkout / "src" / "ledger").exists()

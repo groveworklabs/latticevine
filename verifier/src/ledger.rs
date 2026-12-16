@@ -8,7 +8,7 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -37,31 +37,97 @@ fn failed(detail: String) -> Problem {
     Problem::new(ProblemKind::LedgerFailed, &[], detail)
 }
 
-/// The ledger directory for a checkout: `$LATTICEVINE_LEDGER_DIR/<the
-/// SHA-256 of the checkout's real path>`. The root must exist, outside the
-/// checkout.
-pub fn found(checkout: &Path) -> Result<PathBuf, Problem> {
-    let real = checkout
-        .canonicalize()
-        .ok()
-        .filter(|real| real.join(".git").is_dir())
-        .ok_or_else(|| {
-            let detail = format!("{} is not the top of a Git checkout", checkout.display());
-            Problem::new(ProblemKind::NotACheckout, &[], detail)
-        })?;
-    let no_ledger = |detail: String| Problem::new(ProblemKind::NoLedger, &[], detail);
+/// The ledger directory a command uses: `explicit`, as `--ledger` names it,
+/// made absolute with every existing part resolved; or else the checkout's
+/// ledger under `$LATTICEVINE_LEDGER_DIR`. Either way, never inside
+/// `checkout`, when a command names one.
+pub fn directory(explicit: Option<&Path>, checkout: Option<&Path>) -> Result<PathBuf, Problem> {
+    let checkout = checkout.map(top).transpose()?;
+    match (explicit, checkout) {
+        (Some(ledger), checkout) => {
+            let real = real(ledger)
+                .map_err(|error| no_ledger(format!("--ledger {}: {error}", ledger.display())))?;
+            if let Some(checkout) = checkout {
+                outside("--ledger", &real, &checkout)?;
+            }
+            Ok(real)
+        }
+        (None, Some(checkout)) => found(&checkout),
+        (None, None) => Err(no_ledger(
+            "name the ledger with --ledger, or a checkout".into(),
+        )),
+    }
+}
+
+/// The ledger directory for a checkout's real top: `$LATTICEVINE_LEDGER_DIR/
+/// <the SHA-256 of that path>`. The root must exist, outside the checkout.
+fn found(checkout: &Path) -> Result<PathBuf, Problem> {
     let root = env::var_os(ROOT)
         .filter(|root| !root.is_empty())
         .ok_or_else(|| no_ledger(format!("set {ROOT}, or name the ledger with --ledger")))?;
     let root = Path::new(&root)
         .canonicalize()
         .map_err(|error| no_ledger(format!("{ROOT}={}: {error}", root.display())))?;
-    if root.starts_with(&real) {
-        let detail = format!("{ROOT}={} is inside the checkout", root.display());
+    outside(ROOT, &root, checkout)?;
+    let name = crate::messages::digest(checkout.as_os_str().as_bytes());
+    Ok(root.join(name.trim_start_matches("sha256:")))
+}
+
+/// The real path of a checkout's top, which must hold a `.git` directory.
+fn top(checkout: &Path) -> Result<PathBuf, Problem> {
+    checkout
+        .canonicalize()
+        .ok()
+        .filter(|real| real.join(".git").is_dir())
+        .ok_or_else(|| {
+            let detail = format!("{} is not the top of a Git checkout", checkout.display());
+            Problem::new(ProblemKind::NotACheckout, &[], detail)
+        })
+}
+
+/// The one check that keeps a ledger out of the checkout it records: both
+/// paths are real, so no link or relative part hides where they are.
+fn outside(name: &str, directory: &Path, checkout: &Path) -> Result<(), Problem> {
+    if directory.starts_with(checkout) {
+        let detail = format!("{name}={} is inside the checkout", directory.display());
         return Err(no_ledger(detail));
     }
-    let name = crate::messages::digest(real.as_os_str().as_bytes());
-    Ok(root.join(name.trim_start_matches("sha256:")))
+    Ok(())
+}
+
+/// `path` made absolute, with its longest existing part resolved and the
+/// rest appended: a ledger directory may not exist yet. A `..` in the part
+/// that does not exist is refused, since nothing can resolve it.
+fn real(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let mut existing = absolute.as_path();
+    let mut rest = Vec::new();
+    loop {
+        match existing.canonicalize() {
+            Ok(mut real) => {
+                real.extend(rest.iter().rev());
+                return Ok(real);
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                match (existing.parent(), existing.file_name()) {
+                    (Some(parent), Some(name)) => {
+                        rest.push(name);
+                        existing = parent;
+                    }
+                    _ => {
+                        return Err(io::Error::other(
+                            "a `..` names a directory that does not exist",
+                        ));
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn no_ledger(detail: String) -> Problem {
+    Problem::new(ProblemKind::NoLedger, &[], detail)
 }
 
 /// Whether a check or a write command holds the lock in `directory`. It only

@@ -75,8 +75,8 @@ enum Command {
         /// The check's name in the registry.
         #[arg(long)]
         check: String,
-        /// The ledger's directory; by default, the checkout's ledger under
-        /// `$LATTICEVINE_LEDGER_DIR`.
+        /// The ledger's directory, outside the checkout; by default, the
+        /// checkout's ledger under `$LATTICEVINE_LEDGER_DIR`.
         #[arg(long)]
         ledger: Option<PathBuf>,
         /// The checkout's top directory.
@@ -145,12 +145,14 @@ struct Request {
 
 /// Which ledger a command uses: named, or found from a checkout's real path.
 #[derive(Args)]
-#[group(required = true, multiple = false)]
+#[group(required = true, multiple = true)]
 struct LedgerArgs {
-    /// The ledger's directory, outside every checkout.
+    /// The ledger's directory, outside every checkout. A relative path is
+    /// taken from the current directory.
     #[arg(long)]
     ledger: Option<PathBuf>,
-    /// A checkout, whose ledger is found under `$LATTICEVINE_LEDGER_DIR`.
+    /// A checkout, whose ledger is found under `$LATTICEVINE_LEDGER_DIR`;
+    /// with `--ledger`, the checkout that ledger is refused inside.
     #[arg(long)]
     checkout: Option<PathBuf>,
 }
@@ -166,8 +168,8 @@ struct Inspect {
     /// refused.
     #[arg(long)]
     base: String,
-    /// The ledger's directory; by default, the checkout's ledger under
-    /// `$LATTICEVINE_LEDGER_DIR`.
+    /// The ledger's directory, outside the checkout; by default, the
+    /// checkout's ledger under `$LATTICEVINE_LEDGER_DIR`.
     #[arg(long)]
     ledger: Option<PathBuf>,
     /// The checkout's top directory.
@@ -178,10 +180,7 @@ impl Inspect {
     fn status(&self) -> Result<(messages::Status, PathBuf), Vec<Problem>> {
         let config = read::<VerifierConfig>(&self.config, VerifierConfig::MARKER)?;
         inventory::check_config(&config)?;
-        let directory = match &self.ledger {
-            Some(directory) => directory.clone(),
-            None => ledger::found(&self.checkout)?,
-        };
+        let directory = ledger::directory(self.ledger.as_deref(), Some(&self.checkout))?;
         let status = status::status(&config, &self.base, &directory, &self.checkout)?;
         Ok((status, directory))
     }
@@ -189,11 +188,7 @@ impl Inspect {
 
 impl LedgerArgs {
     fn directory(&self) -> Result<PathBuf, Problem> {
-        match (&self.ledger, &self.checkout) {
-            (Some(ledger), _) => Ok(ledger.clone()),
-            (None, Some(checkout)) => ledger::found(checkout),
-            (None, None) => unreachable!("clap requires one of them"),
-        }
+        ledger::directory(self.ledger.as_deref(), self.checkout.as_deref())
     }
 }
 
@@ -221,10 +216,7 @@ fn main() -> ExitCode {
         } => read::<VerifierConfig>(&config, VerifierConfig::MARKER)
             .and_then(|config| {
                 inventory::check_config(&config)?;
-                let directory = match ledger {
-                    Some(directory) => directory,
-                    None => ledger::found(&checkout)?,
-                };
+                let directory = ledger::directory(ledger.as_deref(), Some(&checkout))?;
                 check::run_check(
                     &request.request_id,
                     &config,

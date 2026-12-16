@@ -503,9 +503,9 @@ def run(
     config.write_text(json.dumps(nickname_config(clone), indent=2) + "\n")
 
     thread_id = str(uuid4())
-    where: list[str | Path] = (
-        ["--ledger", ledger] if ledger else ["--checkout", checkout]
-    )
+    # With --ledger too, the verifier refuses a ledger inside the checkout.
+    where: list[str | Path] = ["--checkout", checkout]
+    where += ["--ledger", ledger] if ledger else []
     accepted = call(
         "plan_accepted/v1",
         *["accept-plan", "--request-id", str(uuid4()), "--thread-id", thread_id],
