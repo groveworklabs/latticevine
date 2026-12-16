@@ -10,7 +10,7 @@ import uuid
 from importlib.metadata import version
 from pathlib import Path
 
-from latticevine import parcel_desk, preview, workflow
+from latticevine import demos, parcel_desk, preview, workflow
 from latticevine.checkpoints import CheckpointError
 from latticevine.planner import NICKNAME_EDITS, ScriptedPlanner
 from latticevine.verifier import VerifierError, find_verifier
@@ -135,6 +135,25 @@ def main(argv: list[str] | None = None) -> int:
     )
     previews.add_argument("--workdir", type=Path, required=True)
     previews.add_argument("--operation", type=operation, metavar="OPERATION_ID")
+    demo = commands.add_parser(
+        "demo",
+        help="run one of the brief's demonstrations in a fresh checkout under --dir",
+    )
+    demo.add_argument("name", choices=["lost-response", "stale-review"])
+    demo.add_argument("--dir", type=Path, required=True, help="a new directory")
+    demo.add_argument(
+        "--parcel-desk",
+        type=Path,
+        default=os.environ.get("LATTICEVINE_PARCEL_DESK_DIR") or None,
+        help="the parcel-desk clone (default: $LATTICEVINE_PARCEL_DESK_DIR)",
+    )
+    demo.add_argument(
+        "--checkpoints",
+        default=os.environ.get("LATTICEVINE_CHECKPOINT_URL") or None,
+        metavar="URL",
+        help="the PostgreSQL 18 database for the checkpoints (default: "
+        "$LATTICEVINE_CHECKPOINT_URL; unset, a SQLite file)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -190,6 +209,18 @@ def main(argv: list[str] | None = None) -> int:
                 f"recorded: {args.reviewer} decided {args.outcome} on operation "
                 f"{args.operation_id} for patch {args.patch_digest}"
             )
+        elif args.command == "demo":
+            if args.parcel_desk is None:
+                parser.error("demo needs --parcel-desk or LATTICEVINE_PARCEL_DESK_DIR")
+            if args.dir.exists():
+                parser.error(f"{args.dir} exists: a demo needs a new directory")
+            args.dir.mkdir(parents=True)
+            show = (
+                demos.lost_response
+                if args.name == "lost-response"
+                else demos.stale_review
+            )
+            show(args.dir, args.parcel_desk, args.checkpoints)
         elif args.command == "previews":
             store = args.workdir / "previews.sqlite"
             if args.operation is None:
@@ -208,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         CheckpointError,
         preview.PreviewError,
         sqlite3.Error,
+        demos.DemoError,
     ) as error:
         print(f"latticevine: {error}", file=sys.stderr)
         return 1

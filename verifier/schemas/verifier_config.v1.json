@@ -13,7 +13,7 @@
       "default": {}
     },
     "environment": {
-      "description": "The environment variables a check sees, by name, with the verifier's\nvalues. A check sees no others, except `PYTHONDONTWRITEBYTECODE=1` and\n`PYTEST_ADDOPTS` with `-p no:cacheprovider`.",
+      "description": "The environment variables a check sees, by name, with the verifier's\nvalues. A check sees no others, except `PYTHONDONTWRITEBYTECODE=1`,\n`PYTEST_ADDOPTS` with `-p no:cacheprovider`, and `TMPDIR` in its own\nattempt directory.",
       "type": "array",
       "default": [],
       "items": {

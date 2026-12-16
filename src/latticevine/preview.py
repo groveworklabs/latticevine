@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from latticevine import crash
+
 Outcome = Literal["approve", "reject"]
 
 MIGRATIONS = [
@@ -51,6 +53,24 @@ MIGRATIONS = [
     CREATE TRIGGER previews_are_never_deleted BEFORE DELETE ON previews
     BEGIN SELECT RAISE(ABORT, 'a preview is never deleted'); END;
     """,
+    """
+    -- 3: each delivery of publish_preview and what it came to, committed with
+    -- any preview it wrote; never updated or deleted.
+    CREATE TABLE deliveries (
+        delivery_id INTEGER PRIMARY KEY,
+        operation_id TEXT NOT NULL,
+        request_digest TEXT NOT NULL CHECK (request_digest GLOB 'sha256:*'),
+        outcome TEXT NOT NULL
+            CHECK (outcome IN ('published', 'returned', 'expired', 'refused')),
+        preview_id TEXT,
+        delivered_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    ) STRICT;
+    CREATE INDEX deliveries_by_operation ON deliveries (operation_id);
+    CREATE TRIGGER deliveries_are_never_updated BEFORE UPDATE ON deliveries
+    BEGIN SELECT RAISE(ABORT, 'a delivery is never updated'); END;
+    CREATE TRIGGER deliveries_are_never_deleted BEFORE DELETE ON deliveries
+    BEGIN SELECT RAISE(ABORT, 'a delivery is never deleted'); END;
+    """,
 ]
 
 
@@ -82,11 +102,13 @@ def record_decision(
 ) -> None:
     """The review stub: record a reviewer's decision on one exact patch."""
     with store(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         connection.execute(
             "INSERT INTO decisions (operation_id, patch_digest, outcome, reviewer)"
             " VALUES (?, ?, ?, ?)",
             (operation_id, patch_digest, outcome, reviewer),
         )
+        _commit(connection, "decision")
 
 
 def decisions(path: Path, operation_id: str) -> list[dict[str, str]]:
@@ -181,12 +203,28 @@ def publish(
     with store(path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         try:
-            outcome = _publish(connection, operation_id, patch_digest, request, current)
+            outcome, delivered = _publish(
+                connection, operation_id, patch_digest, request, current
+            )
+            preview_id = outcome.preview_id if isinstance(outcome, Published) else None
+            connection.execute(
+                "INSERT INTO deliveries"
+                " (operation_id, request_digest, outcome, preview_id)"
+                " VALUES (?, ?, ?, ?)",
+                (operation_id, request, delivered, preview_id),
+            )
         except BaseException:
             connection.execute("ROLLBACK")
             raise
-        connection.execute("COMMIT")
+        _commit(connection, "publish")
     return outcome
+
+
+def _commit(connection: sqlite3.Connection, name: str) -> None:
+    """Commit, with the restart harness's crash points either side."""
+    crash.preview("before", name)
+    connection.execute("COMMIT")
+    crash.preview("after", name)
 
 
 def _publish(
@@ -195,35 +233,33 @@ def _publish(
     patch_digest: str,
     request: str,
     current: Callable[[], Current],
-) -> Published | Expired | Refused:
+) -> tuple[Published | Expired | Refused, str]:
     written = connection.execute(
         "SELECT preview_id, request_digest FROM previews WHERE operation_id = ?",
         (operation_id,),
     ).fetchone()
     if written is not None:
         if written[1] == request:
-            return Published(written[0])
-        return Refused(
-            f"operation {operation_id} already has a preview for another request"
-        )
+            return Published(written[0]), "returned"
+        reason = f"operation {operation_id} already has a preview for another request"
+        return Refused(reason), "refused"
     outcomes = connection.execute(
         "SELECT outcome FROM decisions WHERE operation_id = ? AND"
         " (outcome = 'reject' OR patch_digest = ?)",
         (operation_id, patch_digest),
     ).fetchall()
     if ("reject",) in outcomes:
-        return Refused(f"operation {operation_id} was rejected: a rejection is final")
+        reason = f"operation {operation_id} was rejected: a rejection is final"
+        return Refused(reason), "refused"
     if ("approve",) not in outcomes:
-        return Refused(
-            f"operation {operation_id} has no approval for patch {patch_digest}"
-        )
+        reason = f"operation {operation_id} has no approval for patch {patch_digest}"
+        return Refused(reason), "refused"
     now = current()
     if now.patch_digest != patch_digest:
-        return Expired(
-            f"the patch is now {now.patch_digest}, not the {patch_digest} approved"
-        )
+        reason = f"the patch is now {now.patch_digest}, not the {patch_digest} approved"
+        return Expired(reason), "expired"
     if not now.verified:
-        return Expired("the verifier no longer finds every step verified")
+        return Expired("the verifier no longer finds every step verified"), "expired"
     preview_id = str(uuid.uuid4())
     connection.execute(
         "INSERT INTO previews"
@@ -231,7 +267,7 @@ def _publish(
         " VALUES (?, ?, ?, ?, ?)",
         (operation_id, preview_id, patch_digest, request, now.patch),
     )
-    return Published(preview_id)
+    return Published(preview_id), "published"
 
 
 def listing(path: Path) -> dict[str, Any]:
@@ -255,3 +291,15 @@ def patch(path: Path, operation_id: str) -> bytes | None:
             "SELECT patch FROM previews WHERE operation_id = ?", (operation_id,)
         ).fetchone()
     return None if row is None else bytes(row[0])
+
+
+def deliveries(path: Path, operation_id: str) -> list[dict[str, str | None]]:
+    """Every delivery of publish_preview for an operation, oldest first."""
+    with store(path) as connection:
+        rows = connection.execute(
+            "SELECT operation_id, request_digest, outcome, preview_id, delivered_at"
+            " FROM deliveries WHERE operation_id = ? ORDER BY delivery_id",
+            (operation_id,),
+        ).fetchall()
+    keys = ("operation_id", "request_digest", "outcome", "preview_id", "delivered_at")
+    return [dict(zip(keys, row, strict=True)) for row in rows]

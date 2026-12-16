@@ -345,10 +345,16 @@ fn execute(
         })
         .collect();
     let (program, args) = argv.split_first().expect("the schema requires a program");
+    // A temporary directory of the attempt's own: checks running at once, in
+    // two checkouts, never share one, and pytest's basetemp with it. It is
+    // not a declared variable, so it stays out of the key.
+    let temporary = attempt.join("tmp");
+    fs::DirBuilder::new().mode(0o700).create(&temporary)?;
     let spawned = Command::new(program)
         .args(args)
         .env_clear()
         .envs(check_environment(&inputs.environment))
+        .env("TMPDIR", &temporary)
         .current_dir(attempt)
         // The lock is the check's standard input, so every process of the
         // check holds it until the last one exits, even past the verifier.

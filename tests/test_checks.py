@@ -301,14 +301,22 @@ def test_a_check_sees_only_its_declared_environment(
         environment=["LATTICEVINE_DECLARED", "PYTEST_ADDOPTS", "LATTICEVINE_UNSET"],
     )
 
-    assert finished(run_check(config, ledger, checkout)[1])["verdict"] == "pass"
+    first = finished(run_check(config, ledger, checkout)[1])
+    assert first["verdict"] == "pass"
 
     environment = json.loads(seen.read_text())
     assert environment.pop("LATTICEVINE_DECLARED") == "yes"
     assert environment.pop("PYTHONDONTWRITEBYTECODE") == "1"
     assert environment.pop("PYTEST_ADDOPTS") == "-p no:cacheprovider -q"
+    # A temporary directory of the attempt's own, so checks running at once
+    # never share one, as pytest's basetemp would otherwise be shared.
+    temporary = Path(environment.pop("TMPDIR"))
+    assert temporary == ledger.resolve() / "attempts" / first["attempt_id"] / "tmp"
     # Python itself may add LC_CTYPE, and macOS __CF_USER_TEXT_ENCODING.
     assert set(environment) <= {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
+    # Each attempt has its own, yet the key is unchanged by it.
+    second = finished(run_check(config, ledger, checkout)[1])
+    assert second["key"] == first["key"]
 
 
 @pytest.mark.parametrize(
