@@ -17,19 +17,25 @@ use crate::messages::{
     FileEntry, FileMode, Inventory, Problem, ProblemKind, VerifierConfig, digest,
 };
 
+/// Refuses a configuration with another message marker.
+pub fn check_config(config: &VerifierConfig) -> Result<(), Vec<Problem>> {
+    if config.message == VerifierConfig::MARKER {
+        return Ok(());
+    }
+    let detail = format!(
+        "expected {}, found {:?}",
+        VerifierConfig::MARKER,
+        config.message
+    );
+    Err(vec![Problem::new(ProblemKind::Unreadable, &[], detail)])
+}
+
 pub fn inventory(
     checkout: &Path,
     base: &str,
     config: &VerifierConfig,
 ) -> Result<Inventory, Vec<Problem>> {
-    if config.message != VerifierConfig::MARKER {
-        let detail = format!(
-            "expected {}, found {:?}",
-            VerifierConfig::MARKER,
-            config.message
-        );
-        return Err(vec![Problem::new(ProblemKind::Unreadable, &[], detail)]);
-    }
+    check_config(config)?;
     let git = Git::open(checkout).map_err(|problem| vec![problem])?;
 
     let base = git
@@ -47,29 +53,7 @@ pub fn inventory(
             vec![Problem::new(ProblemKind::UnknownBase, &[], detail)]
         })?;
     let base = String::from_utf8_lossy(base.trim_ascii_end()).into_owned();
-
-    let tracked = paths(
-        git.run(&["ls-files", "-z", "--cached"], None)
-            .map_err(|p| vec![p])?,
-    )?;
-    let mut untracked_args = vec![
-        "ls-files",
-        "-z",
-        "--others",
-        "--exclude-per-directory=.gitignore",
-    ];
-    let excludes: Vec<String> = config
-        .exclude
-        .iter()
-        .map(|p| format!("--exclude={p}"))
-        .collect();
-    untracked_args.extend(excludes.iter().map(String::as_str));
-    let untracked = paths(git.run(&untracked_args, None).map_err(|p| vec![p])?)?;
-
-    let mut files = Vec::new();
-    for path in tracked.union(&untracked) {
-        files.push(entry(&git.checkout, path).map_err(|problem| vec![problem])?);
-    }
+    let (files, untracked) = eligible(&git, config)?;
 
     // Untracked eligible files join the private index as intent-to-add, so the
     // diff shows them as new files; --force, because `git add` would apply
@@ -106,6 +90,38 @@ pub fn inventory(
     let patch = git.run(&diff, None).map_err(|p| vec![p])?;
 
     Ok(Inventory::new(base.clone(), files, digest(&patch)))
+}
+
+/// The per-file manifest of the checkout's eligible files, sorted by path,
+/// and which of them are untracked.
+pub fn eligible(
+    git: &Git,
+    config: &VerifierConfig,
+) -> Result<(Vec<FileEntry>, BTreeSet<String>), Vec<Problem>> {
+    let tracked = paths(
+        git.run(&["ls-files", "-z", "--cached"], None)
+            .map_err(|p| vec![p])?,
+    )?;
+    let mut untracked_args = vec![
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-per-directory=.gitignore",
+    ];
+    let excludes: Vec<String> = config
+        .exclude
+        .iter()
+        .map(|p| format!("--exclude={p}"))
+        .collect();
+    untracked_args.extend(excludes.iter().map(String::as_str));
+    let untracked = paths(git.run(&untracked_args, None).map_err(|p| vec![p])?)?;
+
+    let mut files = Vec::new();
+    for path in tracked.union(&untracked) {
+        files.push(entry(&git.checkout, path).map_err(|problem| vec![problem])?);
+    }
+
+    Ok((files, untracked))
 }
 
 /// The NUL-separated paths `git ls-files -z` prints, sorted and once each.

@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CheckAttempt",
+  "description": "The reply to `run-check`: the attempt its request started, and how it\nstands.",
+  "type": "object",
+  "properties": {
+    "finished": {
+      "description": "Present once the check finished.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CheckFinished"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "check_attempt/v1"
+    },
+    "started": {
+      "$ref": "#/$defs/CheckStarted"
+    },
+    "state": {
+      "$ref": "#/$defs/AttemptState"
+    }
+  },
+  "required": [
+    "message",
+    "state",
+    "started"
+  ],
+  "$defs": {
+    "AttemptState": {
+      "description": "How an attempt stands. A start without a finish is never a pass or a\nfailure: it is running while the per-checkout lock is held, and was\ninterrupted otherwise.",
+      "type": "string",
+      "enum": [
+        "running",
+        "interrupted",
+        "finished"
+      ]
+    },
+    "Case": {
+      "description": "One test case of a report.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "`<classname>::<name>`.",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "id",
+        "outcome"
+      ]
+    },
+    "CheckFinished": {
+      "description": "A check's finish.",
+      "type": "object",
+      "properties": {
+        "attempt_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "cases": {
+          "description": "Each test case the report holds, as it reads.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Case"
+          }
+        },
+        "exit_status": {
+          "description": "The check's exit status; absent when it was killed or never started.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "key": {
+          "description": "The key recomputed after the check ran. If it differs from the key\nat the start, the result is discarded as inconclusive.",
+          "$ref": "#/$defs/VerificationKey"
+        },
+        "log_digest": {
+          "description": "The digest of the check's log: its standard output and error.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "reasons": {
+          "description": "Why the verdict is inconclusive; empty for a pass or a failure.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Reason"
+          }
+        },
+        "report_digest": {
+          "description": "The digest of the JUnit report; absent when there is none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "verdict",
+        "reasons",
+        "cases",
+        "log_digest",
+        "key"
+      ]
+    },
+    "CheckStarted": {
+      "description": "A check's start: its attempt, and the verification key of its inputs.",
+      "type": "object",
+      "properties": {
+        "attempt_id": {
+          "description": "The attempt's ID, a random UUID: its directory's name.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "check": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "key": {
+          "description": "The key before the check ran.",
+          "$ref": "#/$defs/VerificationKey"
+        },
+        "step": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "step",
+        "check",
+        "key"
+      ]
+    },
+    "Ingredients": {
+      "description": "Each input of a check, by its own digest, so a stale result can name\nwhat changed.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "The check's name and its registry entry, version included.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "configuration": {
+          "description": "The verifier's configuration, less its command registry.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "environment": {
+          "description": "The declared environment variables' names and values.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "lockfile": {
+          "description": "The lockfile's path and bytes.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "parcel_desk": {
+          "description": "The pinned `parcel-desk` tag and commit.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "plan": {
+          "description": "The accepted plan's digest.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "step": {
+          "description": "The step's ID.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "toolchain": {
+          "description": "The verifier's version, `git --version` and the configured toolchain\ncommands' exit statuses and output.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "workspace": {
+          "description": "The workspace digest of the checkout's eligible files.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "plan",
+        "step",
+        "command",
+        "toolchain",
+        "lockfile",
+        "parcel_desk",
+        "configuration",
+        "environment",
+        "workspace"
+      ]
+    },
+    "Outcome": {
+      "description": "A test case's outcome.",
+      "type": "string",
+      "enum": [
+        "passed",
+        "failed",
+        "error",
+        "skipped"
+      ]
+    },
+    "Reason": {
+      "description": "Why a check is inconclusive.",
+      "oneOf": [
+        {
+          "description": "It ran past its timeout, and its process group was killed.",
+          "type": "string",
+          "const": "timed_out"
+        },
+        {
+          "description": "It wrote no report.",
+          "type": "string",
+          "const": "no_report"
+        },
+        {
+          "description": "Its report is not the JUnit XML expected.",
+          "type": "string",
+          "const": "unreadable_report"
+        },
+        {
+          "description": "Its report names other cases than the check requires.",
+          "type": "string",
+          "const": "other_cases"
+        },
+        {
+          "description": "It executed none of its cases.",
+          "type": "string",
+          "const": "no_cases_executed"
+        },
+        {
+          "description": "It skipped some of its cases.",
+          "type": "string",
+          "const": "cases_skipped"
+        },
+        {
+          "description": "Its exit status disagrees with its report.",
+          "type": "string",
+          "const": "exit_status_disagrees"
+        },
+        {
+          "description": "An input changed while it ran: the keys before and after differ.",
+          "type": "string",
+          "const": "inputs_changed"
+        }
+      ]
+    },
+    "Verdict": {
+      "description": "A check's verdict. Only a complete passing report for unchanged inputs\nis a pass.",
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "inconclusive"
+      ]
+    },
+    "VerificationKey": {
+      "description": "The verification key: a digest over every input a check depends on.",
+      "type": "object",
+      "properties": {
+        "digest": {
+          "description": "The SHA-256 digest of `ingredients`.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "ingredients": {
+          "$ref": "#/$defs/Ingredients"
+        }
+      },
+      "required": [
+        "digest",
+        "ingredients"
+      ]
+    }
+  }
+}

@@ -3,6 +3,7 @@
 //! message, whose schema is generated from its type in `messages`. A refused
 //! request answers `refusal/v1` and exits with status 1.
 
+mod check;
 mod git;
 mod inventory;
 mod ledger;
@@ -53,6 +54,30 @@ enum Command {
     Events {
         #[command(flatten)]
         ledger: LedgerArgs,
+    },
+    /// Run a check from the configuration's registry for a step of the
+    /// accepted plan, recording its start and finish: answer
+    /// `check_attempt/v1`. A repeated request answers its attempt, running
+    /// or interrupted if it never finished; no second check starts while the
+    /// lock is held.
+    RunCheck {
+        #[command(flatten)]
+        request: Request,
+        /// The verifier's `verifier_config/v1` file, with the command registry.
+        #[arg(long)]
+        config: PathBuf,
+        /// The plan step the check verifies.
+        #[arg(long)]
+        step: String,
+        /// The check's name in the registry.
+        #[arg(long)]
+        check: String,
+        /// The ledger's directory; by default, the checkout's ledger under
+        /// `$LATTICEVINE_LEDGER_DIR`.
+        #[arg(long)]
+        ledger: Option<PathBuf>,
+        /// The checkout's top directory.
+        checkout: PathBuf,
     },
     /// Inventory a checkout without writing to it: answer `inventory/v1`
     /// with the per-file manifest of its eligible inputs, their workspace
@@ -113,6 +138,30 @@ fn main() -> ExitCode {
             .and_then(|directory| Ledger::read(&directory)?.events())
             .map(|events| json(&LedgerEvents::new(events)))
             .map_err(Vec::from),
+        Command::RunCheck {
+            request,
+            config,
+            step,
+            check,
+            ledger,
+            checkout,
+        } => read::<VerifierConfig>(&config, VerifierConfig::MARKER)
+            .and_then(|config| {
+                inventory::check_config(&config)?;
+                let directory = match ledger {
+                    Some(directory) => directory,
+                    None => ledger::found(&checkout)?,
+                };
+                check::run_check(
+                    &request.request_id,
+                    &config,
+                    &step,
+                    &check,
+                    &directory,
+                    &checkout,
+                )
+            })
+            .map(|attempt| json(&attempt)),
         Command::Inventory {
             config,
             base,
@@ -161,7 +210,12 @@ fn accept_plan(
     let mut ledger = Ledger::open(&ledger.directory()?)?;
     let Record::PlanAccepted {
         plan_digest, order, ..
-    } = ledger.record(&request.request_id, &request_digest, record)?;
+    } = ledger.record(&request.request_id, &request_digest, record)?
+    else {
+        // The request digest names the command, so this cannot happen.
+        let detail = format!("request {} recorded no plan", request.request_id);
+        return Err(vec![Problem::new(ProblemKind::LedgerFailed, &[], detail)]);
+    };
     Ok(PlanAccepted::new(plan_digest, order))
 }
 
