@@ -6,7 +6,7 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
-from latticevine import parcel_desk
+from latticevine import parcel_desk, workflow
 from latticevine.verifier import VerifierError, find_verifier
 
 
@@ -39,6 +39,31 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("LATTICEVINE_PARCEL_DESK_DIR") or None,
         help="the parcel-desk clone (default: $LATTICEVINE_PARCEL_DESK_DIR)",
     )
+    run = commands.add_parser(
+        "run",
+        help="drive the nickname plan in CHECKOUT until every step is verified or "
+        "one needs review; exits 3 for review",
+    )
+    run.add_argument("checkout", type=Path)
+    run.add_argument("--base", required=True, help="the checkout's base commit")
+    run.add_argument(
+        "--workdir",
+        type=Path,
+        required=True,
+        help="where the verifier's configuration and the checkpoints are kept",
+    )
+    run.add_argument(
+        "--ledger",
+        type=Path,
+        help="the ledger's directory (default: the checkout's, under "
+        "$LATTICEVINE_LEDGER_DIR)",
+    )
+    run.add_argument(
+        "--parcel-desk",
+        type=Path,
+        default=os.environ.get("LATTICEVINE_PARCEL_DESK_DIR") or None,
+        help="the parcel-desk clone (default: $LATTICEVINE_PARCEL_DESK_DIR)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -55,6 +80,17 @@ def main(argv: list[str] | None = None) -> int:
                     "checkout needs --parcel-desk or LATTICEVINE_PARCEL_DESK_DIR"
                 )
             print(parcel_desk.checkout(args.parcel_desk, args.destination))
+        elif args.command == "run":
+            if args.parcel_desk is None:
+                parser.error("run needs --parcel-desk or LATTICEVINE_PARCEL_DESK_DIR")
+            final = workflow.run(
+                args.checkout, args.base, args.workdir, args.parcel_desk, args.ledger
+            )
+            print(f"thread {final['thread_id']}")
+            if final["review"] is not None:
+                print(f"review: {final['review']}")
+                return 3
+            print("every step is verified")
         else:
             parser.print_help()
     except (VerifierError, parcel_desk.ParcelDeskError) as error:

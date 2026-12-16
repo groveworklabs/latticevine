@@ -1,10 +1,12 @@
 """Find the verifier installed beside this package and refuse any other version."""
 
+import functools
 import json
 import subprocess
 import sysconfig
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 VERSION_MARKER = "verifier_version/v1"
 
@@ -62,3 +64,48 @@ def verifier_version(path: Path) -> str:
     if not isinstance(found, str):
         raise VerifierError(f"{path} did not answer {VERSION_MARKER}: {done.stdout!r}")
     return found
+
+
+@functools.cache
+def checked_verifier() -> Path:
+    """find_verifier, checked once per process."""
+    return find_verifier()
+
+
+def call(marker: str, *args: str | Path, timeout: float = 120) -> dict[str, Any]:
+    """Run a verifier command and return its reply, which must be `marker`.
+
+    Raises VerifierError on a refusal, naming each problem, and on any other
+    answer, so no caller mistakes a missing reply for a result.
+    """
+    command = [str(checked_verifier()), *map(str, args)]
+    try:
+        done = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            start_new_session=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise VerifierError(f"{' '.join(command[:2])} failed: {error}") from error
+    try:
+        reply = json.loads(done.stdout)
+    except ValueError:
+        reply = None
+    if not isinstance(reply, dict):
+        raise VerifierError(
+            f"{args[0]} exited with {done.returncode} and no reply: "
+            f"{done.stderr.strip()!r}"
+        )
+    if reply.get("message") == "refusal/v1":
+        problems = "; ".join(
+            f"{problem['kind']}: {problem['detail']}" for problem in reply["problems"]
+        )
+        raise VerifierError(f"the verifier refused {args[0]}: {problems}")
+    if reply.get("message") != marker:
+        raise VerifierError(
+            f"{args[0]} answered {reply.get('message')!r}, not {marker}"
+        )
+    return reply
