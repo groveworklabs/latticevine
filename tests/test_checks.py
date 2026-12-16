@@ -19,6 +19,7 @@ from verifier_replies import accept, configure, fake, run_check, verifier
 
 from latticevine.parcel_desk import COMMIT, git
 from latticevine.verifier import find_verifier
+from latticevine.workflow import nickname_config
 
 
 def finished(reply: dict[str, Any]) -> dict[str, Any]:
@@ -154,9 +155,8 @@ def test_a_check_past_its_timeout_is_killed_and_inconclusive(
 def test_a_change_to_an_input_while_the_check_runs_discards_the_result(
     tmp_path: Path, checkout: Path, ledger: Path, path: str, ingredients: set[str]
 ) -> None:
-    config = configure(
-        tmp_path, {"store-nickname": fake("touch", f"{{checkout}}/{path}")}
-    )
+    # The real checkout: `{checkout}` names the check's own copy of it.
+    config = configure(tmp_path, {"store-nickname": fake("touch", checkout / path)})
 
     status, reply = run_check(config, ledger, checkout)
 
@@ -349,3 +349,63 @@ def test_a_check_the_plan_or_registry_lacks_is_refused(
     assert (status, [p["kind"] for p in reply["problems"]]) == (1, [kind])
     assert not (ledger / "attempts").exists()
     assert kinds(ledger) == (["plan_accepted"] if plan else [])
+
+
+def test_a_check_sees_only_the_eligible_files(
+    tmp_path: Path,
+    checkout: Path,
+    ledger: Path,
+    pinned_clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    commands: dict[str, Any] = nickname_config(pinned_clone)["commands"]  # type: ignore[assignment]
+    environment = ["PATH", "HOME", "UV_OFFLINE", "UV_CACHE_DIR"]
+    config = configure(tmp_path, commands, environment=environment)
+    base = git("rev-parse", "HEAD", cwd=checkout).decode().strip()
+    inspect: list[str | Path] = ["--config", config, "--base", base]
+    inspect += ["--ledger", ledger, checkout]
+    reference = pinned_clone / "fixtures" / "nickname" / "reference.patch"
+    git("apply", str(reference), cwd=checkout)
+    # The store edit's code, moved into a module that the checkout's own
+    # .gitignore hides, so neither the key nor the patch covers it.
+    package = checkout / "src" / "parcel_desk"
+    (package / ".gitignore").write_text("_extra.py\n")
+    (package / "_extra.py").write_text("")
+    with (package / "orders.py").open("a") as file:
+        file.write("from parcel_desk._extra import *  # noqa: F403\n")
+
+    # The check runs on a copy of the eligible files only: without the hidden
+    # module, it cannot pass.
+    hidden = finished(run_check(config, ledger, checkout)[1])
+    assert (hidden["verdict"], hidden["reasons"]) == ("inconclusive", ["other_cases"])
+    export = ledger / "attempts" / hidden["attempt_id"] / "checkout"
+    orders = "src/parcel_desk/orders.py"
+    assert (export / orders).read_bytes() == (checkout / orders).read_bytes()
+    assert not (export / "src" / "parcel_desk" / "_extra.py").exists()
+
+    # Once eligible, the module is in the key, so a change to it after a pass
+    # leaves the step no longer verified.
+    (package / ".gitignore").unlink()
+    passed = finished(run_check(config, ledger, checkout)[1])
+    assert passed["verdict"] == "pass"
+    attempt = ledger / "attempts" / passed["attempt_id"]
+    manifest = json.loads((attempt / "manifest.json").read_text())
+    copied = {
+        str(path.relative_to(attempt / "checkout"))
+        for path in (attempt / "checkout").rglob("*")
+        if not path.is_dir()
+    }
+    assert copied == {entry["path"] for entry in manifest}
+    (package / "_extra.py").write_text(
+        "def get_nickname(connection, order_id):\n    return 'not what was stored'\n"
+    )
+    code, reply = verifier("status/v1", "status", *inspect)
+    assert code == 0
+    [step] = [s for s in reply["steps"] if s["step"] == "store-nickname"]
+    assert step["state"] != "verified"
+    [check] = step["checks"]
+    assert check["state"] == "stale"
+    assert check["stale"]["files"] == [
+        {"path": "src/parcel_desk/_extra.py", "change": "modified"}
+    ]

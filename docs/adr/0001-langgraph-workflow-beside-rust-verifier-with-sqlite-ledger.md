@@ -177,7 +177,7 @@ The stack by component. A number in brackets is a guarantee in `docs/PRODUCT.md`
   - Events go into one append-only table, and triggers refuse `UPDATE` and `DELETE`. Retention appends an event marking an artefact unavailable; it never deletes history [3].
   - The verifier is the only writer. Read-only commands write no event [5].
   - Readers and writers run on the same machine and operating system, which WAL requires. A gateway in a container reaches the status command on the host; it never opens a bind-mounted ledger.
-- **Artefacts live in a new directory per attempt,** outside the checkout: the JUnit report, the log, the per-file manifest and their digests. This is Bazel's split between an action cache (the ledger) and a content store (the attempt directories). A missing or changed artefact is refused [1].
+- **Artefacts live in a new directory per attempt,** outside the checkout: the JUnit report, the log, the per-file manifest, the export of the eligible files the check ran on, and their digests. This is Bazel's split between an action cache (the ledger) and a content store (the attempt directories). A missing or changed artefact is refused [1].
 - **One check runs at a time per checkout.**
   - Each write command holds an exclusive lock on a file beside the ledger. A check's process group inherits it, so the lock is held until the last process of the check exits.
   - A check that started, never finished and holds no lock was interrupted. One that still holds the lock is running.
@@ -196,6 +196,7 @@ The stack by component. A number in brackets is a guarantee in `docs/PRODUCT.md`
   - A test asserts that `.git/` is byte-identical after every read-only command and after resume.
   - No `gix` or `git2`.
 - **Checks run from the named registry in the verifier's configuration** [1, 3].
+  - Each check runs on a copy of exactly the eligible files, which the verifier writes into the attempt directory as it digests them; `{checkout}` names that copy. A file that the checkout's own `.gitignore` or the exclusion list leaves out therefore never reaches a check (amended, see below).
   - Each check is a subprocess with only the declared environment variables, plus `PYTHONDONTWRITEBYTECODE=1` and pytest's `-p no:cacheprovider`, so a check leaves no byproducts in the checkout. Bazel's `--action_env` and Turborepo's strict mode both learned that undeclared variables poison results.
   - The whole verification key is recomputed after the run; any change discards the result.
   - The report must hold exactly the cases the check requires; zero executed is inconclusive.
@@ -437,3 +438,11 @@ The pass changed:
     It now points to the recorded schema. The changes to the brief are listed for the owner at Gate 1.
 
 Separately from the pass, Twinseed's approved message shapes require operation IDs that are unique across all runs, so the decision now mints each one as a random UUID.
+
+## Amendments
+
+- **2026-12-16: checks run on an export of the eligible files (#58).** The v0.1.0 audit found that a check could read files from the checkout that were in neither its verification key nor the patch. Two fixes were weighed:
+  - the verifier exports the eligible files into the attempt directory, and the check runs on that copy;
+  - a check is inconclusive, naming the file, whenever an in-tree `.gitignore` hides an untracked file outside the exclusion list.
+
+  The owner chose the export. Invariant 6's definition of eligible inputs stays as written, nothing outside the key reaches a check, and a check never needs the checkout's own path.

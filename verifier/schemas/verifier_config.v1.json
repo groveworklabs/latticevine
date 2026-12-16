@@ -77,7 +77,7 @@
       "type": "object",
       "properties": {
         "argv": {
-          "description": "The program and its arguments. In each, `{checkout}` stands for the\ncheckout's real path and `{report}` for the JUnit report's path in the\nattempt directory.",
+          "description": "The program and its arguments. In each, `{checkout}` stands for the\npath of a copy of exactly the checkout's eligible files, in the\nattempt directory and as the key records them, and `{report}` for the\nJUnit report's path in the attempt directory.",
           "type": "array",
           "items": {
             "type": "string"

@@ -3,14 +3,16 @@
 //!
 //! Eligible inputs are every tracked file, and every untracked file that no
 //! `.gitignore` inside the checkout excludes, less the configured exclusions.
-//! `.git/info/exclude` and a user's global excludes never apply.
+//! `.git/info/exclude` and a user's global excludes never apply. A check runs
+//! on an export of exactly these files, so no other file reaches it.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
+use std::path::{Component, Path};
 
 use crate::git::Git;
 use crate::messages::{
@@ -58,7 +60,7 @@ pub fn inventory(
         }
     }
     let base = resolve(&git, base)?;
-    let (files, untracked) = eligible(&git, config)?;
+    let (files, untracked) = eligible(&git, config, None)?;
     add_untracked(&git, &untracked)?;
     let patch = git.run(&diff(&base, &["--binary"]), None)?;
     if let Some(path) = patch_to {
@@ -158,10 +160,13 @@ pub fn edits(
 }
 
 /// The per-file manifest of the checkout's eligible files, sorted by path,
-/// and which of them are untracked.
+/// and which of them are untracked. With `export`, an existing empty
+/// directory, each file is also written there with the very bytes and mode
+/// the manifest records.
 pub fn eligible(
     git: &Git,
     config: &VerifierConfig,
+    export: Option<&Path>,
 ) -> Result<(Vec<FileEntry>, BTreeSet<String>), Vec<Problem>> {
     let tracked = paths(
         git.run(&["ls-files", "-z", "--cached"], None)
@@ -183,7 +188,7 @@ pub fn eligible(
 
     let mut files = Vec::new();
     for path in tracked.union(&untracked) {
-        files.push(entry(&git.checkout, path).map_err(|problem| vec![problem])?);
+        files.push(entry(&git.checkout, path, export).map_err(|problem| vec![problem])?);
     }
 
     Ok((files, untracked))
@@ -208,7 +213,7 @@ fn paths(listing: Vec<u8>) -> Result<BTreeSet<String>, Vec<Problem>> {
     Ok(paths)
 }
 
-fn entry(checkout: &Path, path: &str) -> Result<FileEntry, Problem> {
+fn entry(checkout: &Path, path: &str, export: Option<&Path>) -> Result<FileEntry, Problem> {
     let full = checkout.join(path);
     let problem = |detail: String| Problem::new(ProblemKind::UnsupportedFile, &[], detail);
     let metadata = match fs::symlink_metadata(&full) {
@@ -242,9 +247,106 @@ fn entry(checkout: &Path, path: &str) -> Result<FileEntry, Problem> {
             "{path} is neither a file nor a link (a submodule?)"
         )));
     };
+    if let Some(root) = export {
+        write(root, path, mode, &bytes).map_err(|error| {
+            let detail = format!("cannot export {path} into {}: {error}", root.display());
+            Problem::new(ProblemKind::LedgerFailed, &[], detail)
+        })?;
+    }
     Ok(FileEntry {
         path: path.to_owned(),
         mode,
         digest: Some(digest(&bytes)),
     })
+}
+
+/// Writes a file or link at `path` under `root`, making its directories, and
+/// never through a link: nothing it writes lands outside `root`.
+fn write(root: &Path, path: &str, mode: FileMode, bytes: &[u8]) -> io::Result<()> {
+    let unsafe_path = || io::Error::other("not a plain relative path");
+    let mut destination = root.to_path_buf();
+    let mut parts = Path::new(path).components().peekable();
+    while let Some(part) = parts.next() {
+        let Component::Normal(part) = part else {
+            return Err(unsafe_path());
+        };
+        destination.push(part);
+        if parts.peek().is_none() {
+            break;
+        }
+        match fs::symlink_metadata(&destination) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(unsafe_path()),
+            Err(error) if error.kind() == ErrorKind::NotFound => fs::create_dir(&destination)?,
+            Err(error) => return Err(error),
+        }
+    }
+    match mode {
+        FileMode::Symlink => symlink(OsStr::from_bytes(bytes), &destination),
+        FileMode::Regular | FileMode::Executable => fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(if mode == FileMode::Executable {
+                0o755
+            } else {
+                0o644
+            })
+            .open(&destination)?
+            .write_all(bytes),
+        FileMode::Deleted => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::env;
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::process;
+
+    use super::write;
+    use crate::messages::FileMode;
+
+    #[test]
+    fn an_export_never_writes_through_a_link_or_out_of_its_root() {
+        let scratch = env::temp_dir().join(format!("latticevine-export-{}", process::id()));
+        let _ = fs::remove_dir_all(&scratch);
+        let (root, outside) = (scratch.join("root"), scratch.join("outside"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        write(&root, "a/b/run.sh", FileMode::Executable, b"echo\n").unwrap();
+        let mode = fs::metadata(root.join("a/b/run.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o100, 0o100);
+        write(
+            &root,
+            "link",
+            FileMode::Symlink,
+            outside.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
+        assert_eq!(fs::read_link(root.join("link")).unwrap(), outside);
+        // A file is written once: never over a link, or over another file.
+        symlink(outside.join("target"), root.join("leaf")).unwrap();
+        for path in [
+            "link/escaped",
+            "a/b/run.sh/x",
+            "../escaped",
+            "/escaped",
+            "a/../x",
+            "leaf",
+        ] {
+            assert!(
+                write(&root, path, FileMode::Regular, b"x").is_err(),
+                "{path}"
+            );
+        }
+        assert!(write(&root, "a/b/run.sh", FileMode::Regular, b"x").is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(!scratch.join("escaped").exists());
+        fs::remove_dir_all(&scratch).unwrap();
+    }
 }

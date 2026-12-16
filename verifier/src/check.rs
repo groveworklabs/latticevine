@@ -1,5 +1,6 @@
 //! Running a named check from the registry. Each attempt runs in a new
-//! directory beside the ledger, with only its declared environment, while its
+//! directory beside the ledger, on an export there of exactly the eligible
+//! files its key covers, with only its declared environment, while its
 //! processes hold the per-checkout lock. Its start is committed before it runs;
 //! its finish judges the JUnit report and the verification key recomputed
 //! after the run.
@@ -32,6 +33,8 @@ use crate::messages::{
 const REPORT: &str = "report.xml";
 const LOG: &str = "log";
 pub const MANIFEST: &str = "manifest.json";
+/// The attempt's export of the eligible files, which `{checkout}` names.
+const EXPORT: &str = "checkout";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Runs `check` for `step` under a request, or answers the attempt a repeat
@@ -90,8 +93,6 @@ pub fn run_check(
 
     let git = Git::open(checkout)?;
     let inputs = Inputs::new(&git, config, &plan_digest);
-    let measured = inputs.measure()?;
-    let before = inputs.key(&measured, step, check, command);
 
     let failed = |what: &str, error: io::Error| {
         let detail = format!("cannot {what} in {}: {error}", directory.display());
@@ -100,12 +101,27 @@ pub fn run_check(
     let attempt_id = random_uuid().map_err(|error| failed("mint an attempt ID", error))?;
     let attempts = ledger.directory.join("attempts");
     let attempt = attempts.join(&attempt_id);
+    let export = attempt.join(EXPORT);
     fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)
         .create(&attempts)
         .and_then(|()| fs::DirBuilder::new().mode(0o700).create(&attempt))
-        .and_then(|()| fs::write(attempt.join(MANIFEST), json!(measured.files).to_string()))
+        .and_then(|()| fs::DirBuilder::new().mode(0o700).create(&export))
+        .map_err(|error| failed("create the attempt directory", error))?;
+    // Measuring the files exports them: the check sees what its key covers.
+    let measured = match inputs.measure(Some(&export)) {
+        Ok(measured) => measured,
+        Err(mut problems) => {
+            // No event names the attempt yet, so nothing of it is kept.
+            if let Err(error) = fs::remove_dir_all(&attempt) {
+                problems.extend(failed("remove the unstarted attempt", error));
+            }
+            return Err(problems);
+        }
+    };
+    let before = inputs.key(&measured, step, check, command);
+    fs::write(attempt.join(MANIFEST), json!(measured.files).to_string())
         .map_err(|error| failed("create the attempt directory", error))?;
     let log = File::create(attempt.join(LOG)).map_err(|error| failed("create the log", error))?;
     let lock = ledger
@@ -129,7 +145,7 @@ pub fn run_check(
     // reads as interrupted, never as a pass or a failure.
     let run = execute(&inputs, command, &attempt, log, lock)
         .map_err(|error| failed("run the check", error))?;
-    let after = inputs.key(&inputs.measure()?, step, check, command);
+    let after = inputs.key(&inputs.measure(None)?, step, check, command);
     let finished = judge(command, &run, &attempt, &started, after)
         .map_err(|error| failed("read the attempt", error))?;
     ledger.append(
@@ -198,9 +214,10 @@ impl<'a> Inputs<'a> {
     }
 
     /// Measures what can change between two moments: the eligible files,
-    /// the lockfile and the toolchain.
-    pub fn measure(&self) -> Result<Measured, Vec<Problem>> {
-        let (files, untracked) = inventory::eligible(self.git, self.config)?;
+    /// the lockfile and the toolchain. With `export`, it also writes the
+    /// eligible files there, as `inventory::eligible` does.
+    pub fn measure(&self, export: Option<&Path>) -> Result<Measured, Vec<Problem>> {
+        let (files, untracked) = inventory::eligible(self.git, self.config, export)?;
         let lockfile = self.config.lockfile.as_ref().map(|path| {
             match fs::read(self.git.checkout.join(path)) {
                 Ok(bytes) => json!(digest(&bytes)),
@@ -333,7 +350,8 @@ fn execute(
     mut log: File,
     lock: File,
 ) -> io::Result<Run> {
-    let checkout = inputs.git.checkout.to_string_lossy();
+    let checkout = attempt.join(EXPORT);
+    let checkout = checkout.to_string_lossy();
     let report = attempt.join(REPORT);
     let report = report.to_string_lossy();
     let argv: Vec<String> = command
