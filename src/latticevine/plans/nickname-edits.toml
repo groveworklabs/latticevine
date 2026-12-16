@@ -1,0 +1,107 @@
+# The scripted planner's edits for the nickname plan, one per step, rooted at
+# the checkout's top. Each replaces `old`, which must occur exactly once in the
+# file, with `new`; an empty `old` creates a file that must not exist yet.
+#
+# They follow parcel-desk's reference patch, split by step, except that the
+# storage step reads the nickname column itself, so that returning it from the
+# order API is left to the next step.
+
+[[store-nickname]]
+path = "src/parcel_desk/migrations/0004_collection_nickname.sql"
+old = ""
+new = '''
+-- An order's optional collection nickname, such as "Sam". NULL means none.
+ALTER TABLE orders ADD COLUMN nickname TEXT CHECK (trim(nickname) <> '');
+'''
+
+[[store-nickname]]
+path = "src/parcel_desk/orders.py"
+old = '''
+def to_order(row: tuple[str, str, str, str, str, str, str | None, str | None]) -> Order:
+'''
+new = '''
+def set_nickname(connection: sqlite3.Connection, order_id: str, nickname: str) -> None:
+    """Store an order's collection nickname, replacing any earlier one."""
+    get_order(connection, order_id)
+    if not nickname.strip():
+        raise ParcelDeskError("a collection nickname must not be blank")
+    connection.execute(
+        "UPDATE orders SET nickname = ? WHERE order_id = ?", (nickname, order_id)
+    )
+
+
+def get_nickname(connection: sqlite3.Connection, order_id: str) -> str | None:
+    """An order's collection nickname, or None when it has none."""
+    get_order(connection, order_id)
+    row = connection.execute(
+        "SELECT nickname FROM orders WHERE order_id = ?", (order_id,)
+    ).fetchone()
+    nickname: str | None = row[0]
+    return nickname
+
+
+def to_order(row: tuple[str, str, str, str, str, str, str | None, str | None]) -> Order:
+'''
+
+[[return-nickname]]
+path = "src/parcel_desk/orders.py"
+old = '''
+        o.placed_at, o.ready_at, c.collected_at
+'''
+new = '''
+        o.placed_at, o.ready_at, c.collected_at, o.nickname
+'''
+
+[[return-nickname]]
+path = "src/parcel_desk/orders.py"
+old = '''
+def to_order(row: tuple[str, str, str, str, str, str, str | None, str | None]) -> Order:
+    order_id, location_id, name, zone, status, placed, ready, collected = row
+'''
+new = '''
+def to_order(
+    row: tuple[str, str, str, str, str, str, str | None, str | None, str | None],
+) -> Order:
+    order_id, location_id, name, zone, status, placed, ready, collected, nickname = row
+'''
+
+[[return-nickname]]
+path = "src/parcel_desk/orders.py"
+old = '''
+        "collected_at_local": on_clock(collected),
+    }
+'''
+new = '''
+        "collected_at_local": on_clock(collected),
+        "nickname": nickname,
+    }
+'''
+
+[[return-nickname]]
+path = "tests/test_orders.py"
+old = '''
+        "collected_at_local": "2026-03-29T10:15:00+01:00",
+    }
+'''
+new = '''
+        "collected_at_local": "2026-03-29T10:15:00+01:00",
+        "nickname": None,
+    }
+'''
+
+[[show-nickname]]
+path = "src/parcel_desk/receipts.py"
+old = '''
+        raise ParcelDeskError(f"order {order_id!r} has not been collected")
+    lines = [
+        "Parcel Desk collection receipt",
+        f"Order: {order['order_id']}",
+'''
+new = '''
+        raise ParcelDeskError(f"order {order_id!r} has not been collected")
+    nickname = order["nickname"]
+    lines = [
+        "Parcel Desk collection receipt",
+        f"Order: {order['order_id']}",
+        *([] if nickname is None else [f"Nickname: {nickname}"]),
+'''
