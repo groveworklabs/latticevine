@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LedgerEvents",
+  "description": "The ledger's events, oldest first: the reply to `events`, which writes\nnothing.",
+  "type": "object",
+  "properties": {
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Event"
+      }
+    },
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "ledger_events/v1"
+    }
+  },
+  "required": [
+    "message",
+    "events"
+  ],
+  "$defs": {
+    "Event": {
+      "description": "One event of the ledger.",
+      "type": "object",
+      "properties": {
+        "recorded_at": {
+          "description": "When it was recorded, in UTC to the millisecond, such as\n`2026-12-15T09:30:00.000Z`.",
+          "type": "string"
+        },
+        "request_id": {
+          "description": "The ID of the write request that recorded it.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "sequence": {
+          "description": "The event's place in the ledger: 1 for the first, then one more for each.",
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        }
+      },
+      "oneOf": [
+        {
+          "description": "A plan accepted for a thread, recorded before the thread first runs.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plan_accepted"
+            },
+            "order": {
+              "description": "Every step ID once, each after its prerequisites.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "plan_digest": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "steps": {
+              "description": "The plan's steps in canonical form, sorted by ID: their\nprerequisites are the plan's dependency edges.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step"
+              }
+            },
+            "thread_id": {
+              "description": "The thread the plan is for: one feature in one checkout.",
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "kind",
+            "thread_id",
+            "plan_digest",
+            "order",
+            "steps"
+          ]
+        }
+      ],
+      "required": [
+        "sequence",
+        "recorded_at",
+        "request_id"
+      ]
+    },
+    "Step": {
+      "description": "One step of a plan.",
+      "type": "object",
+      "properties": {
+        "checks": {
+          "description": "The acceptance checks: the names of verification commands in the\nverifier's command registry, whose passing reports verify this step.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "minItems": 1
+        },
+        "id": {
+          "description": "The step's stable ID, unique in the plan.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "prerequisites": {
+          "description": "The IDs of the steps that come before this one.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "prerequisites",
+        "checks"
+      ]
+    }
+  }
+}

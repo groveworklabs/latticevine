@@ -15,12 +15,13 @@ bindings = "bin"
 locked = true
 
 [tool.uv]
-# Rebuild the verifier whenever its Rust sources, manifests or toolchain change,
-# so no test runs a stale binary.
+# Rebuild the verifier whenever its Rust sources, migrations, manifests or
+# toolchain change, so no test runs a stale binary.
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
+    { file = "migrations/*.sql" },
     { file = "../Cargo.toml" },
     { file = "../Cargo.lock" },
     { file = "../rust-toolchain.toml" },

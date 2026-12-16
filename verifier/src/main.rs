@@ -5,6 +5,7 @@
 
 mod git;
 mod inventory;
+mod ledger;
 mod messages;
 mod plan;
 
@@ -12,11 +13,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
-
-use messages::{Plan, Problem, ProblemKind, Refusal, VerifierConfig, VerifierVersion};
 use serde::de::DeserializeOwned;
+
+use ledger::Ledger;
+use messages::{
+    LedgerEvents, Plan, PlanAccepted, Problem, ProblemKind, Record, Refusal, VerifierConfig,
+    VerifierVersion, digest,
+};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -29,12 +34,25 @@ struct Cli {
 enum Command {
     /// Print this verifier's version as a `verifier_version/v1` message.
     Version,
-    /// Accept a `plan/v1` file: answer `plan_accepted/v1` with its digest and
-    /// step order, or refuse it naming the steps involved. It records nothing
-    /// yet: the ledger arrives with issue #6.
+    /// Accept a `plan/v1` file for a thread and record it in the ledger:
+    /// answer `plan_accepted/v1` with its digest and step order, or refuse it
+    /// naming the steps involved. A repeated request answers what it recorded.
     AcceptPlan {
+        #[command(flatten)]
+        request: Request,
+        /// The thread the plan is for, a UUID.
+        #[arg(long, value_parser = uuid)]
+        thread_id: String,
+        #[command(flatten)]
+        ledger: LedgerArgs,
         /// The plan file.
         plan: PathBuf,
+    },
+    /// List the ledger's events in `ledger_events/v1`, oldest first. It
+    /// writes no event and takes no lock.
+    Events {
+        #[command(flatten)]
+        ledger: LedgerArgs,
     },
     /// Inventory a checkout without writing to it: answer `inventory/v1`
     /// with the per-file manifest of its eligible inputs, their workspace
@@ -51,12 +69,50 @@ enum Command {
     },
 }
 
+/// What every write command takes: its request ID.
+#[derive(Args)]
+struct Request {
+    /// The request's ID, a UUID the workflow checkpointed before the call.
+    #[arg(long, value_parser = uuid)]
+    request_id: String,
+}
+
+/// Which ledger a command uses: named, or found from a checkout's real path.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct LedgerArgs {
+    /// The ledger's directory, outside every checkout.
+    #[arg(long)]
+    ledger: Option<PathBuf>,
+    /// A checkout, whose ledger is found under `$LATTICEVINE_LEDGER_DIR`.
+    #[arg(long)]
+    checkout: Option<PathBuf>,
+}
+
+impl LedgerArgs {
+    fn directory(&self) -> Result<PathBuf, Problem> {
+        match (&self.ledger, &self.checkout) {
+            (Some(ledger), _) => Ok(ledger.clone()),
+            (None, Some(checkout)) => ledger::found(checkout),
+            (None, None) => unreachable!("clap requires one of them"),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let reply = match Cli::parse().command {
         Command::Version => Ok(json(&VerifierVersion::current())),
-        Command::AcceptPlan { plan } => read::<Plan>(&plan, Plan::MARKER)
-            .and_then(|plan| plan::accept(&plan))
-            .map(|accepted| json(&accepted)),
+        Command::AcceptPlan {
+            request,
+            thread_id,
+            ledger,
+            plan,
+        } => accept_plan(&request, thread_id, &ledger, &plan).map(|accepted| json(&accepted)),
+        Command::Events { ledger } => ledger
+            .directory()
+            .and_then(|directory| Ledger::read(&directory)?.events())
+            .map(|events| json(&LedgerEvents::new(events)))
+            .map_err(Vec::from),
         Command::Inventory {
             config,
             base,
@@ -77,6 +133,52 @@ fn main() -> ExitCode {
     }
 }
 
+/// Accepts a plan and records it for the thread, or answers what a repeat of
+/// the request recorded.
+fn accept_plan(
+    request: &Request,
+    thread_id: String,
+    ledger: &LedgerArgs,
+    path: &Path,
+) -> Result<PlanAccepted, Vec<Problem>> {
+    let plan = read::<Plan>(path, Plan::MARKER)?;
+    let accepted = plan::accept(&plan)?;
+    let request_digest = digest(
+        serde_json::json!({
+            "command": "accept-plan",
+            "thread_id": thread_id,
+            "plan_digest": accepted.plan_digest,
+        })
+        .to_string()
+        .as_bytes(),
+    );
+    let record = Record::PlanAccepted {
+        thread_id,
+        plan_digest: accepted.plan_digest,
+        order: accepted.order,
+        steps: plan::canonical(&plan).steps,
+    };
+    let mut ledger = Ledger::open(&ledger.directory()?)?;
+    let Record::PlanAccepted {
+        plan_digest, order, ..
+    } = ledger.record(&request.request_id, &request_digest, record)?;
+    Ok(PlanAccepted::new(plan_digest, order))
+}
+
+/// Parses a UUID in its canonical lowercase form, as `messages::UUID_PATTERN`.
+fn uuid(text: &str) -> Result<String, String> {
+    let valid = text.len() == 36
+        && text.char_indices().all(|(at, c)| match at {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_digit() || ('a'..='f').contains(&c),
+        });
+    if valid {
+        Ok(text.to_owned())
+    } else {
+        Err("expected a lowercase UUID, such as 0b7c4f9e-3a1d-4e2f-9c8b-5d6e7f8a9b0c".into())
+    }
+}
+
 /// Reads a JSON input message, refusing it as unreadable when it cannot be.
 fn read<T: DeserializeOwned>(path: &Path, marker: &str) -> Result<T, Vec<Problem>> {
     let unreadable = |detail: String| vec![Problem::new(ProblemKind::Unreadable, &[], detail)];
@@ -88,4 +190,24 @@ fn read<T: DeserializeOwned>(path: &Path, marker: &str) -> Result<T, Vec<Problem
 
 fn json(message: &impl Serialize) -> String {
     serde_json::to_string(message).expect("every message serializes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::uuid;
+
+    #[test]
+    fn ids_are_lowercase_uuids() {
+        assert!(uuid("0b7c4f9e-3a1d-4e2f-9c8b-5d6e7f8a9b0c").is_ok());
+        for refused in [
+            "",
+            "0B7C4F9E-3A1D-4E2F-9C8B-5D6E7F8A9B0C",
+            "0b7c4f9e3a1d4e2f9c8b5d6e7f8a9b0c",
+            "0b7c4f9e-3a1d-4e2f-9c8b-5d6e7f8a9b0",
+            "0b7c4f9e-3a1d-4e2f-9c8b_5d6e7f8a9b0c",
+            "{0b7c4f9e-3a1d-4e2f-9c8b-5d6e7f8a9b0}",
+        ] {
+            assert!(uuid(refused).is_err(), "{refused:?}");
+        }
+    }
 }
