@@ -48,8 +48,8 @@ FAKE = Path(__file__).with_name("fake_check.py")
 CASE = "fake::test_case"
 
 
-def accept(ledger: Path, plan: Path = PLAN) -> None:
-    ids = ["--request-id", str(uuid4()), "--thread-id", str(uuid4())]
+def accept(ledger: Path, plan: Path = PLAN, thread_id: str | None = None) -> None:
+    ids = ["--request-id", str(uuid4()), "--thread-id", thread_id or str(uuid4())]
     status, _ = verifier(
         "plan_accepted/v1", "accept-plan", *ids, "--ledger", ledger, plan
     )

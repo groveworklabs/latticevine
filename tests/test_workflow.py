@@ -169,22 +169,11 @@ def test_a_crash_after_an_edit_routes_to_review_instead_of_applying_it_again(
     monkeypatch.setattr(ScriptedPlanner, "apply", apply)
 
     # Run the thread on from its last checkpoint, as a restarted worker would.
-    [plan] = [
-        e
-        for e in verifier("ledger_events/v1", "events", "--ledger", ledger)[1]["events"]
-    ]
-    context = workflow.Context(
-        checkout, workdir / "verifier.json", ledger, ScriptedPlanner.load()
-    )
-    with checkpoints.connect(workdir) as saver:
-        final = workflow.build(saver).invoke(
-            None,
-            {"configurable": {"thread_id": plan["thread_id"]}},
-            context=context,
-            durability="sync",
-        )
+    _, final = workflow.resume(checkout, base, workdir, ledger)
 
-    assert final["review"].startswith("the workspace changed since edit store-nickname")
+    assert str(final["review"]).startswith(
+        "the workspace changed since edit store-nickname"
+    )
     orders = (checkout / "src" / "parcel_desk" / "orders.py").read_text()
     assert orders.count("def set_nickname") == 1
     assert final["applied"] == []

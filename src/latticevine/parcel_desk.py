@@ -28,14 +28,14 @@ class ParcelDeskError(Exception):
     """The clone is not the pinned release, or a checkout cannot be made."""
 
 
-def git(*args: str, cwd: Path) -> bytes:
+def git(*args: str, cwd: Path, settings: dict[str, str] | None = None) -> bytes:
     # Inherited GIT_* variables (GIT_DIR, GIT_INDEX_FILE, ...) would redirect Git.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
         done = subprocess.run(
             ["git", *args],
             cwd=cwd,
-            env=env | GIT_SETTINGS,
+            env=env | GIT_SETTINGS | (settings or {}),
             capture_output=True,
             timeout=300,
             start_new_session=True,
@@ -76,10 +76,13 @@ def checkout(clone: Path, destination: Path) -> str:
     """Export app/ at the pinned commit into destination, which must not exist.
 
     Destination becomes a new Git repository whose one commit, the base commit,
-    holds the export. Returns the base commit's ID.
+    holds the export. Returns the base commit's ID, which is the same for every
+    checkout of the pin: the commit takes the pinned commit's time.
     """
     verify(clone)
     archive = git("archive", "--format=tar", f"{COMMIT}:app", cwd=clone)
+    pinned = git("log", "-1", "--format=%cI", COMMIT, cwd=clone).decode().strip()
+    dates = {"GIT_AUTHOR_DATE": pinned, "GIT_COMMITTER_DATE": pinned}
     try:
         destination.mkdir(parents=True)
     except OSError as error:
@@ -90,7 +93,7 @@ def checkout(clone: Path, destination: Path) -> str:
         git("init", "--quiet", "--initial-branch=main", cwd=destination)
         git("add", "--all", cwd=destination)
         message = f"parcel-desk {TAG} app/ ({COMMIT})"
-        git("commit", "--quiet", "--message", message, cwd=destination)
+        git("commit", "--quiet", "--message", message, cwd=destination, settings=dates)
         return git("rev-parse", "HEAD", cwd=destination).decode().strip()
     except BaseException:
         # Leave nothing half-made, so a retry can use the same destination.

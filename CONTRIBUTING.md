@@ -33,9 +33,11 @@ You need [uv](https://docs.astral.sh/uv/) and [rustup](https://rustup.rs/); `rus
 
 `uv run latticevine --version` prints both packages' versions, and refuses to run with a verifier of another version. Copy `.env.example` to `.env` for the settings; never commit `.env`.
 
-`uv run latticevine checkout <destination> --parcel-desk .parcel-desk` makes an agent's checkout: `parcel-desk`'s `app/` at the pinned commit, as a new Git repository whose one commit is the base. It prints the base commit's ID. `latticevine clone-parcel-desk <directory>` makes or checks a clone for `LATTICEVINE_PARCEL_DESK_DIR`.
+`uv run latticevine checkout <destination> --parcel-desk .parcel-desk` makes an agent's checkout: `parcel-desk`'s `app/` at the pinned commit, as a new Git repository whose one commit is the base. It prints the base commit's ID, which is the same for every checkout of the pin. `latticevine clone-parcel-desk <directory>` makes or checks a clone for `LATTICEVINE_PARCEL_DESK_DIR`.
 
 `uv run latticevine run <checkout> --base <base> --workdir <directory> --parcel-desk .parcel-desk` drives the nickname plan through the workflow, with the scripted planner, until every step is verified or one needs review. `latticevine resume` with the same checkout, base and directory prints the handoff and resumes the thread from a fresh process. `--edits FILE` gives the scripted planner other edits in the same TOML form, such as the repairs, named `"<step>#<n>"`, that a failed check goes back to at most twice. [docs/interruption-points.md](docs/interruption-points.md) shows how to stop a run at a chosen commit with `LATTICEVINE_CRASH`.
+
+**Paused threads:** `tests/paused/graph-<version>.sqlite` holds threads that a graph version paused before each of its nodes, and `make test` resumes every one under the current graph through `workflow.resume`. A version outside `workflow.RESUMABLE` must be refused instead, naming the version. When a change bumps `GRAPH_VERSION`, run `uv run python tests/paused/make.py` from the release that introduces it, and keep every earlier database: a version's paused threads are never rewritten.
 
 The checkpoint tests against PostgreSQL skip unless `LATTICEVINE_TEST_CHECKPOINT_URL` names a PostgreSQL 18 database, such as the one `docker compose --profile postgres up` starts (the README says how). CI sets it on its Linux jobs, where GitHub runs PostgreSQL as a service container.
 
