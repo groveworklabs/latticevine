@@ -2,11 +2,14 @@
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import jsonschema
 
+from latticevine.parcel_desk import COMMIT, TAG
 from latticevine.verifier import find_verifier
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,3 +41,55 @@ def verifier(marker: str, *args: str | Path) -> tuple[int, dict[str, Any]]:
     status, reply = answer(*args)
     assert reply["message"] == marker, reply
     return status, reply
+
+
+PLAN = ROOT / "src" / "latticevine" / "plans" / "nickname.json"
+FAKE = Path(__file__).with_name("fake_check.py")
+CASE = "fake::test_case"
+
+
+def accept(ledger: Path, plan: Path = PLAN) -> None:
+    ids = ["--request-id", str(uuid4()), "--thread-id", str(uuid4())]
+    status, _ = verifier(
+        "plan_accepted/v1", "accept-plan", *ids, "--ledger", ledger, plan
+    )
+    assert status == 0
+
+
+def fake(mode: str, *extra: str | Path, timeout: int = 30) -> dict[str, Any]:
+    """A registry entry that runs fake_check.py in `mode`."""
+    argv = [sys.executable, str(FAKE), mode, "{report}", *map(str, extra)]
+    return {"version": "1", "argv": argv, "cases": [CASE], "timeout_seconds": timeout}
+
+
+def configure(tmp_path: Path, commands: dict[str, Any], **settings: Any) -> Path:
+    config = {
+        "message": "verifier_config/v1",
+        "exclude": [".venv/", "__pycache__/"],
+        "lockfile": "uv.lock",
+        "parcel_desk": {"tag": TAG, "commit": COMMIT},
+        "environment": [],
+        "toolchain": [[sys.executable, "--version"]],
+        "commands": commands,
+    } | settings
+    path = tmp_path / f"config-{uuid4()}.json"
+    path.write_text(json.dumps(config))
+    return path
+
+
+def run_check(
+    config: Path,
+    ledger: Path,
+    checkout: Path,
+    request: str | None = None,
+    step: str = "store-nickname",
+    check: str = "store-nickname",
+) -> tuple[int, dict[str, Any]]:
+    args: list[str | Path] = [
+        "--request-id",
+        request or str(uuid4()),
+        "--config",
+        config,
+    ]
+    args += ["--step", step, "--check", check, "--ledger", ledger, checkout]
+    return answer("run-check", *args)

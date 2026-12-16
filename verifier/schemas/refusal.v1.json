@@ -140,6 +140,11 @@
           "description": "A check that the step does not name, or that the registry lacks.",
           "type": "string",
           "const": "unknown_check"
+        },
+        {
+          "description": "A goal, note, question or path longer than its limit.",
+          "type": "string",
+          "const": "too_long"
         }
       ]
     }

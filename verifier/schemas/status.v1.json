@@ -1,0 +1,371 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Status",
+  "description": "The reply to `status`: each step's state and eligibility from the ledger\nand the checkout as they are now. It writes nothing.",
+  "type": "object",
+  "properties": {
+    "base": {
+      "description": "The base commit's full ID.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "claim": {
+      "description": "The latest progress note: a claim, not a verified result.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Note"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "edits": {
+      "description": "The eligible files that differ from the base commit.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Edit"
+      }
+    },
+    "goal": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "status/v1"
+    },
+    "next": {
+      "description": "The earliest eligible step and the first of its checks to run, or\nnone when every step is verified or none is eligible.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Next"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "plan_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "steps": {
+      "description": "Every step, in plan order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/StepStatus"
+      }
+    },
+    "thread_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "warnings": {
+      "description": "What needs attention, in words.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "workspace_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "message",
+    "thread_id",
+    "plan_digest",
+    "base",
+    "workspace_digest",
+    "steps",
+    "edits",
+    "warnings"
+  ],
+  "$defs": {
+    "Change": {
+      "type": "string",
+      "enum": [
+        "added",
+        "modified",
+        "deleted"
+      ]
+    },
+    "CheckStatus": {
+      "description": "A check's state, from its latest attempt.",
+      "type": "object",
+      "properties": {
+        "attempt_id": {
+          "description": "The latest attempt, if any.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "check": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "reasons": {
+          "description": "Why its latest attempt was inconclusive.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Reason"
+          }
+        },
+        "stale": {
+          "description": "What changed since its latest attempt started, when it is stale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Staleness"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "description": "When its latest attempt started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        }
+      },
+      "required": [
+        "check",
+        "state",
+        "reasons"
+      ]
+    },
+    "Edit": {
+      "description": "A file that changed.",
+      "type": "object",
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/Change"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "change"
+      ]
+    },
+    "Next": {
+      "description": "The next thing to do: a step and one of its checks.",
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "step": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        }
+      },
+      "required": [
+        "step",
+        "check"
+      ]
+    },
+    "Note": {
+      "description": "A progress note an agent saved: what it believes, carried as its claim\napart from verified results. It never changes a step's state.",
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "paths": {
+          "description": "Paths from the checkout's top that the note concerns.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "maxItems": 16
+        },
+        "question": {
+          "description": "A question the agent left unresolved.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "step": {
+          "description": "The step the note is about, if any.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        }
+      },
+      "required": [
+        "note",
+        "paths"
+      ]
+    },
+    "Reason": {
+      "description": "Why a check is inconclusive.",
+      "oneOf": [
+        {
+          "description": "It ran past its timeout, and its process group was killed.",
+          "type": "string",
+          "const": "timed_out"
+        },
+        {
+          "description": "It wrote no report.",
+          "type": "string",
+          "const": "no_report"
+        },
+        {
+          "description": "Its report is not the JUnit XML expected.",
+          "type": "string",
+          "const": "unreadable_report"
+        },
+        {
+          "description": "Its report names other cases than the check requires.",
+          "type": "string",
+          "const": "other_cases"
+        },
+        {
+          "description": "It executed none of its cases.",
+          "type": "string",
+          "const": "no_cases_executed"
+        },
+        {
+          "description": "It skipped some of its cases.",
+          "type": "string",
+          "const": "cases_skipped"
+        },
+        {
+          "description": "Its exit status disagrees with its report.",
+          "type": "string",
+          "const": "exit_status_disagrees"
+        },
+        {
+          "description": "An input changed while it ran: the keys before and after differ.",
+          "type": "string",
+          "const": "inputs_changed"
+        }
+      ]
+    },
+    "Staleness": {
+      "description": "What made evidence stale: the key's ingredients and the files that changed.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "description": "The files that changed since the attempt's manifest; absent when the\nmanifest is missing or no longer matches its recorded digest.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Edit"
+          }
+        },
+        "ingredients": {
+          "description": "The names of the ingredients whose digests changed, such as `workspace`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "ingredients"
+      ]
+    },
+    "State": {
+      "description": "A step's or a check's state, most serious first.",
+      "oneOf": [
+        {
+          "description": "Its latest complete report, for the current inputs, fails.",
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "description": "It started and has not finished, and its processes hold the lock.",
+          "type": "string",
+          "const": "running"
+        },
+        {
+          "description": "It started and never finished, and nothing holds the lock.",
+          "type": "string",
+          "const": "interrupted"
+        },
+        {
+          "description": "Its latest attempt, for the current inputs, was inconclusive.",
+          "type": "string",
+          "const": "inconclusive"
+        },
+        {
+          "description": "An input changed since its latest attempt started.",
+          "type": "string",
+          "const": "stale"
+        },
+        {
+          "description": "It has never run, or the registry lacks it.",
+          "type": "string",
+          "const": "missing"
+        },
+        {
+          "description": "Its latest complete report passes for the current inputs.",
+          "type": "string",
+          "const": "verified"
+        }
+      ]
+    },
+    "StepStatus": {
+      "description": "A step's state from its own evidence, and whether it can run now.",
+      "type": "object",
+      "properties": {
+        "blocked_by": {
+          "description": "Its prerequisites that are not verified: it is eligible when there\nare none and it is not verified itself.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CheckStatus"
+          }
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "state": {
+          "description": "The most serious of its checks' states.",
+          "$ref": "#/$defs/State"
+        },
+        "step": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        }
+      },
+      "required": [
+        "step",
+        "state",
+        "blocked_by",
+        "eligible",
+        "checks"
+      ]
+    }
+  }
+}

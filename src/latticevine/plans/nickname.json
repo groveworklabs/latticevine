@@ -1,5 +1,6 @@
 {
   "message": "plan/v1",
+  "goal": "Add an optional collection nickname, such as \"Sam\", to Parcel Desk: store it, return it from the order API, and show it on the receipt.",
   "steps": [
     {
       "id": "store-nickname",

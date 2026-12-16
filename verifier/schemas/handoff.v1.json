@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Handoff",
+  "description": "The reply to `handoff`: Markdown of at most 6 KiB for the next session,\nrendered from the ledger and the checkout alone. It writes nothing.",
+  "type": "object",
+  "properties": {
+    "markdown": {
+      "description": "The handoff, at most 6,144 bytes of UTF-8.",
+      "type": "string",
+      "maxLength": 6144
+    },
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "handoff/v1"
+    }
+  },
+  "required": [
+    "message",
+    "markdown"
+  ]
+}

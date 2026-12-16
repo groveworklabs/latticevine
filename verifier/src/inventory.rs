@@ -14,7 +14,7 @@ use std::path::Path;
 
 use crate::git::Git;
 use crate::messages::{
-    FileEntry, FileMode, Inventory, Problem, ProblemKind, VerifierConfig, digest,
+    Change, Edit, FileEntry, FileMode, Inventory, Problem, ProblemKind, VerifierConfig, digest,
 };
 
 /// Refuses a configuration with another message marker.
@@ -37,8 +37,16 @@ pub fn inventory(
 ) -> Result<Inventory, Vec<Problem>> {
     check_config(config)?;
     let git = Git::open(checkout).map_err(|problem| vec![problem])?;
+    let base = resolve(&git, base)?;
+    let (files, untracked) = eligible(&git, config)?;
+    add_untracked(&git, &untracked)?;
+    let patch = git.run(&diff(&base, &["--binary"]), None)?;
+    Ok(Inventory::new(base, files, digest(&patch)))
+}
 
-    let base = git
+/// The full ID of the commit `base` names in the checkout.
+pub fn resolve(git: &Git, base: &str) -> Result<String, Vec<Problem>> {
+    let resolved = git
         .run(
             &[
                 "rev-parse",
@@ -52,29 +60,37 @@ pub fn inventory(
             let detail = format!("{base:?} names no commit in {}", git.checkout.display());
             vec![Problem::new(ProblemKind::UnknownBase, &[], detail)]
         })?;
-    let base = String::from_utf8_lossy(base.trim_ascii_end()).into_owned();
-    let (files, untracked) = eligible(&git, config)?;
+    Ok(String::from_utf8_lossy(resolved.trim_ascii_end()).into_owned())
+}
 
-    // Untracked eligible files join the private index as intent-to-add, so the
-    // diff shows them as new files; --force, because `git add` would apply
-    // .git/info/exclude, which never decides eligibility.
-    if !untracked.is_empty() {
-        let pathspecs: Vec<u8> = untracked
-            .iter()
-            .flat_map(|p| [p.as_bytes(), b"\0"].concat())
-            .collect();
-        let add = [
-            "add",
-            "--force",
-            "--intent-to-add",
-            "--pathspec-from-file=-",
-            "--pathspec-file-nul",
-        ];
-        git.run(&add, Some(pathspecs)).map_err(|p| vec![p])?;
+/// Adds the untracked eligible files to the private index as intent-to-add,
+/// so a diff shows them as new files; --force, because `git add` would apply
+/// .git/info/exclude, which never decides eligibility.
+fn add_untracked(git: &Git, untracked: &BTreeSet<String>) -> Result<(), Vec<Problem>> {
+    if untracked.is_empty() {
+        return Ok(());
     }
-    let diff = [
-        "diff",
-        "--binary",
+    let pathspecs: Vec<u8> = untracked
+        .iter()
+        .flat_map(|p| [p.as_bytes(), b"\0"].concat())
+        .collect();
+    let add = [
+        "add",
+        "--force",
+        "--intent-to-add",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+    ];
+    git.run(&add, Some(pathspecs))?;
+    Ok(())
+}
+
+/// A diff from `base` to the files on disk, with every setting that could
+/// change its bytes pinned.
+fn diff<'a>(base: &'a str, format: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec!["diff"];
+    args.extend_from_slice(format);
+    args.extend([
         "--full-index",
         "--no-renames",
         "--no-ext-diff",
@@ -84,12 +100,32 @@ pub fn inventory(
         "--unified=3",
         "--src-prefix=a/",
         "--dst-prefix=b/",
-        &base,
+        base,
         "--",
-    ];
-    let patch = git.run(&diff, None).map_err(|p| vec![p])?;
+    ]);
+    args
+}
 
-    Ok(Inventory::new(base.clone(), files, digest(&patch)))
+/// The eligible files that differ from `base`, sorted by path.
+pub fn edits(
+    git: &Git,
+    base: &str,
+    untracked: &BTreeSet<String>,
+) -> Result<Vec<Edit>, Vec<Problem>> {
+    add_untracked(git, untracked)?;
+    let listing = git.run(&diff(base, &["--name-status", "-z"]), None)?;
+    let mut fields = listing.split(|&byte| byte == 0).filter(|f| !f.is_empty());
+    let mut edits = Vec::new();
+    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+        let change = match status.first() {
+            Some(b'A') => Change::Added,
+            Some(b'D') => Change::Deleted,
+            _ => Change::Modified,
+        };
+        let path = String::from_utf8_lossy(path).into_owned();
+        edits.push(Edit { path, change });
+    }
+    Ok(edits)
 }
 
 /// The per-file manifest of the checkout's eligible files, sorted by path,
