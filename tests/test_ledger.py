@@ -136,6 +136,26 @@ def test_a_ledger_root_that_is_unset_or_inside_the_checkout_is_refused(
     assert (status, kinds(reply)) == (1, ["not_a_checkout"])
 
 
+def test_a_ledger_directory_linked_into_the_checkout_is_refused(
+    tmp_path: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "ledgers"
+    root.mkdir()
+    monkeypatch.setenv("LATTICEVINE_LEDGER_DIR", str(root))
+    inside = checkout / "inside"
+    inside.mkdir()
+    # The root is outside the checkout, but the checkout's own directory in it
+    # is a link back inside.
+    name = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()
+    (root / name).symlink_to(inside)
+
+    status, reply = accept(str(uuid4()), str(uuid4()), "--checkout", checkout)
+
+    assert (status, kinds(reply)) == (1, ["no_ledger"])
+    assert "is inside the checkout" in reply["problems"][0]["detail"]
+    assert list(inside.iterdir()) == []
+
+
 def test_a_write_is_refused_while_another_process_holds_the_lock(
     tmp_path: Path,
 ) -> None:
