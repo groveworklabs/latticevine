@@ -193,8 +193,9 @@ pub struct VerifierConfig {
     #[serde(default)]
     pub parcel_desk: Option<Pin>,
     /// The environment variables a check sees, by name, with the verifier's
-    /// values. A check sees no others, except `PYTHONDONTWRITEBYTECODE=1` and
-    /// `PYTEST_ADDOPTS` with `-p no:cacheprovider`.
+    /// values. A check sees no others, except `PYTHONDONTWRITEBYTECODE=1`,
+    /// `PYTEST_ADDOPTS` with `-p no:cacheprovider`, and `TMPDIR` in its own
+    /// attempt directory.
     #[serde(default)]
     #[schemars(inner(pattern("^[A-Za-z_][A-Za-z0-9_]*$")))]
     pub environment: Vec<String>,
