@@ -2,6 +2,8 @@
 //! `<message>/v<major>`, and its JSON Schema in `verifier/schemas` is generated
 //! from its type here: run `make schemas`, never edit a schema by hand.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -107,7 +109,9 @@ impl PlanAccepted {
     }
 }
 
-/// The reply to a request the verifier refused. Nothing was recorded.
+/// The reply to a request the verifier refused, which recorded nothing, or
+/// could not finish: a check that started and could not finish reads as
+/// interrupted.
 #[derive(Serialize, JsonSchema)]
 pub struct Refusal {
     /// The message marker.
@@ -168,10 +172,62 @@ pub struct VerifierConfig {
     /// Patterns, in `.gitignore` syntax, for untracked files that are never
     /// inputs, such as `.venv/`. Like `.gitignore`, they never hide a tracked file.
     pub exclude: Vec<String>,
+    /// The lockfile, from the checkout's top, whose bytes every verification
+    /// key covers, such as `uv.lock`.
+    #[serde(default)]
+    pub lockfile: Option<String>,
+    /// The `parcel-desk` release the checks come from.
+    #[serde(default)]
+    pub parcel_desk: Option<Pin>,
+    /// The environment variables a check sees, by name, with the verifier's
+    /// values. A check sees no others, except `PYTHONDONTWRITEBYTECODE=1` and
+    /// `PYTEST_ADDOPTS` with `-p no:cacheprovider`.
+    #[serde(default)]
+    #[schemars(inner(pattern("^[A-Za-z_][A-Za-z0-9_]*$")))]
+    pub environment: Vec<String>,
+    /// Commands, each a program and its arguments, whose exit status and
+    /// output fingerprint the toolchain, along with the verifier's version
+    /// and `git --version`. They see the checks' environment.
+    #[serde(default)]
+    #[schemars(inner(length(min = 1)))]
+    pub toolchain: Vec<Vec<String>>,
+    /// The named command registry: the checks a plan's steps may name.
+    #[serde(default)]
+    pub commands: BTreeMap<String, CheckCommand>,
 }
 
 impl VerifierConfig {
     pub const MARKER: &str = "verifier_config/v1";
+}
+
+/// A pinned release: its tag and the commit the tag names.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub tag: String,
+    #[schemars(pattern("^[0-9a-f]{40}$"))]
+    pub commit: String,
+}
+
+/// A check in the registry. Unknown fields are refused.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckCommand {
+    /// The command's version: change it whenever what the check means
+    /// changes, so that results from the earlier version go stale.
+    pub version: String,
+    /// The program and its arguments. In each, `{checkout}` stands for the
+    /// checkout's real path and `{report}` for the JUnit report's path in the
+    /// attempt directory.
+    #[schemars(length(min = 1))]
+    pub argv: Vec<String>,
+    /// The test cases the report must hold, exactly these, each written
+    /// `<classname>::<name>` from its JUnit `testcase`.
+    #[schemars(length(min = 1))]
+    pub cases: Vec<String>,
+    /// How long the check may run before its process group is killed.
+    #[schemars(range(min = 1))]
+    pub timeout_seconds: u64,
 }
 
 /// A checkout's inventory: its eligible inputs, their digest, and the
@@ -200,15 +256,19 @@ impl Inventory {
     pub const MARKER: &str = "inventory/v1";
 
     pub fn new(base: String, files: Vec<FileEntry>, patch_digest: String) -> Self {
-        let bytes = serde_json::to_vec(&files).expect("a manifest always serializes");
         Self {
             message: Self::MARKER,
             base,
-            workspace_digest: digest(&bytes),
+            workspace_digest: workspace_digest(&files),
             patch_digest,
             files,
         }
     }
+}
+
+/// The workspace digest: the SHA-256 digest of the per-file manifest.
+pub fn workspace_digest(files: &[FileEntry]) -> String {
+    digest(&serde_json::to_vec(files).expect("a manifest always serializes"))
 }
 
 /// One eligible file.
@@ -292,6 +352,182 @@ pub enum Record {
         /// prerequisites are the plan's dependency edges.
         steps: Vec<Step>,
     },
+    /// A check about to run, committed before it starts.
+    CheckStarted(CheckStarted),
+    /// A check that ran, with its report judged and its key recomputed.
+    CheckFinished(CheckFinished),
+}
+
+/// A check's start: its attempt, and the verification key of its inputs.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CheckStarted {
+    /// The attempt's ID, a random UUID: its directory's name.
+    #[schemars(pattern(UUID_PATTERN))]
+    pub attempt_id: String,
+    #[schemars(pattern(NAME_PATTERN))]
+    pub step: String,
+    #[schemars(pattern(NAME_PATTERN))]
+    pub check: String,
+    /// The key before the check ran.
+    pub key: VerificationKey,
+}
+
+/// A check's finish.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CheckFinished {
+    #[schemars(pattern(UUID_PATTERN))]
+    pub attempt_id: String,
+    pub verdict: Verdict,
+    /// Why the verdict is inconclusive; empty for a pass or a failure.
+    pub reasons: Vec<Reason>,
+    /// The check's exit status; absent when it was killed or never started.
+    pub exit_status: Option<i32>,
+    /// Each test case the report holds, as it reads.
+    pub cases: Vec<Case>,
+    /// The digest of the JUnit report; absent when there is none.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub report_digest: Option<String>,
+    /// The digest of the check's log: its standard output and error.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub log_digest: String,
+    /// The key recomputed after the check ran. If it differs from the key
+    /// at the start, the result is discarded as inconclusive.
+    pub key: VerificationKey,
+}
+
+/// The verification key: a digest over every input a check depends on.
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct VerificationKey {
+    /// The SHA-256 digest of `ingredients`.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub digest: String,
+    pub ingredients: Ingredients,
+}
+
+/// Each input of a check, by its own digest, so a stale result can name
+/// what changed.
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Ingredients {
+    /// The accepted plan's digest.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub plan: String,
+    /// The step's ID.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub step: String,
+    /// The check's name and its registry entry, version included.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub command: String,
+    /// The verifier's version, `git --version` and the configured toolchain
+    /// commands' exit statuses and output.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub toolchain: String,
+    /// The lockfile's path and bytes.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub lockfile: String,
+    /// The pinned `parcel-desk` tag and commit.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub parcel_desk: String,
+    /// The verifier's configuration, less its command registry.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub configuration: String,
+    /// The declared environment variables' names and values.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub environment: String,
+    /// The workspace digest of the checkout's eligible files.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub workspace: String,
+}
+
+/// A check's verdict. Only a complete passing report for unchanged inputs
+/// is a pass.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Pass,
+    Fail,
+    Inconclusive,
+}
+
+/// Why a check is inconclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// It ran past its timeout, and its process group was killed.
+    TimedOut,
+    /// It wrote no report.
+    NoReport,
+    /// Its report is not the JUnit XML expected.
+    UnreadableReport,
+    /// Its report names other cases than the check requires.
+    OtherCases,
+    /// It executed none of its cases.
+    NoCasesExecuted,
+    /// It skipped some of its cases.
+    CasesSkipped,
+    /// Its exit status disagrees with its report.
+    ExitStatusDisagrees,
+    /// An input changed while it ran: the keys before and after differ.
+    InputsChanged,
+}
+
+/// One test case of a report.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Case {
+    /// `<classname>::<name>`.
+    pub id: String,
+    pub outcome: Outcome,
+}
+
+/// A test case's outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Passed,
+    Failed,
+    Error,
+    Skipped,
+}
+
+/// The reply to `run-check`: the attempt its request started, and how it
+/// stands.
+#[derive(Serialize, JsonSchema)]
+pub struct CheckAttempt {
+    /// The message marker.
+    #[schemars(extend("const" = CheckAttempt::MARKER))]
+    message: &'static str,
+    pub state: AttemptState,
+    pub started: CheckStarted,
+    /// Present once the check finished.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished: Option<CheckFinished>,
+}
+
+impl CheckAttempt {
+    pub const MARKER: &str = "check_attempt/v1";
+
+    pub fn new(
+        state: AttemptState,
+        started: CheckStarted,
+        finished: Option<CheckFinished>,
+    ) -> Self {
+        Self {
+            message: Self::MARKER,
+            state,
+            started,
+            finished,
+        }
+    }
+}
+
+/// How an attempt stands. A start without a finish is never a pass or a
+/// failure: it is running while the per-checkout lock is held, and was
+/// interrupted otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptState {
+    Running,
+    Interrupted,
+    Finished,
 }
 
 /// What kind of problem a refusal names.
@@ -329,6 +565,12 @@ pub enum ProblemKind {
     NoLedger,
     /// The ledger could not be opened, read or written.
     LedgerFailed,
+    /// The ledger holds no accepted plan.
+    NoPlan,
+    /// A step that is not in the accepted plan.
+    UnknownStep,
+    /// A check that the step does not name, or that the registry lacks.
+    UnknownCheck,
 }
 
 #[cfg(test)]
@@ -341,7 +583,8 @@ mod tests {
     use schemars::schema_for;
 
     use super::{
-        Inventory, LedgerEvents, Plan, PlanAccepted, Refusal, VerifierConfig, VerifierVersion,
+        CheckAttempt, Inventory, LedgerEvents, Plan, PlanAccepted, Refusal, VerifierConfig,
+        VerifierVersion,
     };
 
     /// Regenerates each schema and fails if the committed file differs, or if
@@ -361,6 +604,7 @@ mod tests {
             (VerifierConfig::MARKER, schema_for!(VerifierConfig)),
             (Inventory::MARKER, schema_for!(Inventory)),
             (LedgerEvents::MARKER, schema_for!(LedgerEvents)),
+            (CheckAttempt::MARKER, schema_for!(CheckAttempt)),
         ];
         for (marker, schema) in messages {
             // "verifier_version/v1" is kept as "verifier_version.v1.json".

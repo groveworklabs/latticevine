@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Refusal",
-  "description": "The reply to a request the verifier refused. Nothing was recorded.",
+  "description": "The reply to a request the verifier refused, which recorded nothing, or\ncould not finish: a check that started and could not finish reads as\ninterrupted.",
   "type": "object",
   "properties": {
     "message": {
@@ -125,6 +125,21 @@
           "description": "The ledger could not be opened, read or written.",
           "type": "string",
           "const": "ledger_failed"
+        },
+        {
+          "description": "The ledger holds no accepted plan.",
+          "type": "string",
+          "const": "no_plan"
+        },
+        {
+          "description": "A step that is not in the accepted plan.",
+          "type": "string",
+          "const": "unknown_step"
+        },
+        {
+          "description": "A check that the step does not name, or that the registry lacks.",
+          "type": "string",
+          "const": "unknown_check"
         }
       ]
     }

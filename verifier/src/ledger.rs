@@ -64,9 +64,11 @@ pub fn found(checkout: &Path) -> Result<PathBuf, Problem> {
 }
 
 pub struct Ledger {
+    /// The ledger's directory: the database, the lock and the attempts.
+    pub directory: PathBuf,
     connection: Connection,
     /// The per-checkout lock, held while a write command has the ledger open.
-    _lock: Option<File>,
+    lock: Option<File>,
 }
 
 impl Ledger {
@@ -82,7 +84,9 @@ impl Ledger {
             }
             _ => {}
         }
+        // Readable as well, because a check gets it as its standard input.
         let lock = OpenOptions::new()
+            .read(true)
             .write(true)
             .create(true)
             .truncate(false)
@@ -115,8 +119,9 @@ impl Ledger {
         connection.pragma_update(None, "recursive_triggers", true)?;
 
         let mut ledger = Self {
+            directory: directory.to_owned(),
             connection,
-            _lock: Some(lock),
+            lock: Some(lock),
         };
         let applied = ledger.schema_version()?;
         for (number, migration) in MIGRATIONS.iter().enumerate().skip(applied) {
@@ -141,8 +146,9 @@ impl Ledger {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         let ledger = Self {
+            directory: directory.to_owned(),
             connection,
-            _lock: None,
+            lock: None,
         };
         let applied = ledger.schema_version()?;
         // shortcut: refuses a ledger with fewer migrations; when migration 2
@@ -185,25 +191,17 @@ impl Ledger {
         Ok(value)
     }
 
-    /// Records `record` for a write request, and returns it. A request
-    /// already recorded returns what it recorded and writes nothing; a
+    /// What a request recorded, oldest first: nothing for a new request. A
     /// different request under a recorded request ID is refused.
-    pub fn record(
-        &mut self,
-        request_id: &str,
-        request_digest: &str,
-        record: Record,
-    ) -> Result<Record, Problem> {
-        let recorded: Option<(String, String)> = self
-            .connection
-            .query_row(
-                "SELECT request_digest, body FROM events WHERE request_id = ?1
-                 ORDER BY sequence LIMIT 1",
-                [request_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        if let Some((recorded_digest, body)) = recorded {
+    pub fn recorded(&self, request_id: &str, request_digest: &str) -> Result<Vec<Record>, Problem> {
+        let mut statement = self.connection.prepare(
+            "SELECT request_digest, body FROM events WHERE request_id = ?1 ORDER BY sequence",
+        )?;
+        let rows = statement.query_map([request_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (recorded_digest, body) = row?;
             if recorded_digest != request_digest {
                 let detail = format!(
                     "request {request_id} was recorded for a different request \
@@ -211,11 +209,20 @@ impl Ledger {
                 );
                 return Err(Problem::new(ProblemKind::RequestConflict, &[], detail));
             }
-            return serde_json::from_str(&body)
-                .map_err(|error| failed(format!("event for request {request_id}: {error}")));
-        }
+            serde_json::from_str(&body)
+                .map_err(|error| failed(format!("event for request {request_id}: {error}")))
+        })
+        .collect()
+    }
 
-        let body = serde_json::to_value(&record).expect("a record always serializes");
+    /// Appends one event for a request.
+    pub fn append(
+        &mut self,
+        request_id: &str,
+        request_digest: &str,
+        record: &Record,
+    ) -> Result<(), Problem> {
+        let body = serde_json::to_value(record).expect("a record always serializes");
         let kind = body["kind"]
             .as_str()
             .expect("a record has a kind")
@@ -227,7 +234,52 @@ impl Ledger {
                 (request_id, request_digest, kind, body.to_string()),
             )
         })?;
+        Ok(())
+    }
+
+    /// Records `record` for a write request, and returns it. A request
+    /// already recorded returns what it recorded first and writes nothing.
+    pub fn record(
+        &mut self,
+        request_id: &str,
+        request_digest: &str,
+        record: Record,
+    ) -> Result<Record, Problem> {
+        if let Some(recorded) = self
+            .recorded(request_id, request_digest)?
+            .into_iter()
+            .next()
+        {
+            return Ok(recorded);
+        }
+        self.append(request_id, request_digest, &record)?;
         Ok(record)
+    }
+
+    /// The latest accepted plan, if any.
+    pub fn plan(&self) -> Result<Option<Record>, Problem> {
+        let body: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT body FROM events WHERE kind = 'plan_accepted'
+                 ORDER BY sequence DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        body.map(|body| {
+            serde_json::from_str(&body).map_err(|error| failed(format!("the plan: {error}")))
+        })
+        .transpose()
+    }
+
+    /// Another handle on the per-checkout lock, for a check's processes to
+    /// hold: the lock lasts until every handle is closed.
+    pub fn lock(&self) -> std::io::Result<File> {
+        self.lock
+            .as_ref()
+            .expect("only a write command runs a check")
+            .try_clone()
     }
 
     /// Every event, oldest first.
