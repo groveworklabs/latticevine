@@ -116,6 +116,20 @@ def files(directory: Path, *, git: bool) -> dict[str, bytes]:
     }
 
 
+def everything(directory: Path) -> dict[str, tuple[int, int, bytes | None]]:
+    """Every path under directory, .git included, with its mode, its
+    modification time and, for a file, its bytes: a file rewritten with the
+    same bytes, or one made and removed, changes it too."""
+    return {
+        str(path.relative_to(directory)): (
+            path.lstat().st_mode,
+            path.lstat().st_mtime_ns,
+            path.read_bytes() if path.is_file() and not path.is_symlink() else None,
+        )
+        for path in [directory, *sorted(directory.rglob("*"))]
+    }
+
+
 def latticevine(
     *args: str | Path, crash: str | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -170,12 +184,20 @@ def test_session_b_resumes_from_each_interruption_point(
     assert point.last in handoff
     edited = files(checkout, git=False)
     git_before = files(checkout, git=True)
+    stopped = everything(checkout)
+
+    # Stop B as soon as its first edit is proposed, before it is applied.
+    probe = latticevine("resume", checkout, *where, crash="after:checkpoint:propose")
+
+    assert probe.returncode == -9, probe.stdout + probe.stderr
+    # B's only session input is the handoff, which it reports before acting.
+    assert probe.stdout.startswith(handoff)
+    # Until its first edit, B changed nothing in the checkout, .git included.
+    assert everything(checkout) == stopped
 
     b = latticevine("resume", checkout, *where)
 
     assert b.returncode == 0, b.stdout + b.stderr
-    # B's only session input is the handoff, which it reports before acting.
-    assert b.stdout.startswith(handoff)
     assert b.stdout.endswith("every step is verified\n")
     resumed = verifier("ledger_events/v1", "events", "--ledger", ledger)[1]["events"]
     first = next(e for e in resumed[len(events) :] if e["kind"] == "check_started")
