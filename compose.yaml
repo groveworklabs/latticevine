@@ -1,0 +1,30 @@
+# PostgreSQL 18 for the workflow's checkpoints, in the `postgres` profile:
+#
+#     PGPASSWORD=... docker compose --profile postgres up --detach --wait
+#
+# Then LATTICEVINE_CHECKPOINT_URL=postgresql://latticevine@127.0.0.1:5432/latticevine
+# with PGPASSWORD set. Any free engine runs it: Colima or Podman on macOS.
+
+services:
+  postgres:
+    profiles: [postgres]
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_USER: latticevine
+      POSTGRES_DB: latticevine
+      # From the environment or .env; PostgreSQL refuses to start without one.
+      POSTGRES_PASSWORD: ${PGPASSWORD:-}
+    ports:
+      - 127.0.0.1:5432:5432
+    volumes:
+      # PostgreSQL 18's image keeps its data here: a volume at the older
+      # /var/lib/postgresql/data would not survive recreating the container.
+      - checkpoints:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, --username, latticevine, --dbname, latticevine]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  checkpoints:

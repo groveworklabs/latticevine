@@ -24,3 +24,17 @@ updates:
       - area:devops
     commit-message:
       prefix: build
+  # compose.yaml's PostgreSQL. CI's service container names the same image, and
+  # a test fails until both match.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - area:devops
+    commit-message:
+      prefix: build
+    ignore:
+      # PostgreSQL 18, as ADR-0001 decides: another major version is a new decision.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

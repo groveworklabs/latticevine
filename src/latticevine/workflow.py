@@ -10,24 +10,22 @@ node's checkpoint is durable before the next node's side effect.
 """
 
 import json
-import sqlite3
 import sys
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypedDict, cast
+from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from latticevine import crash, parcel_desk
+from latticevine import parcel_desk
+from latticevine.checkpoints import connect
 from latticevine.planner import EditError, ScriptedPlanner
 from latticevine.verifier import call
 
@@ -172,7 +170,7 @@ def workspace_digest(state: State, context: Context) -> str:
     return digest
 
 
-def build(checkpointer: SqliteSaver) -> CompiledStateGraph[State, Context]:
+def build(checkpointer: BaseCheckpointSaver[str]) -> CompiledStateGraph[State, Context]:
     graph = StateGraph(State, context_schema=Context)
     graph.add_node("select", select)
     graph.add_node("propose", propose)
@@ -186,33 +184,6 @@ def build(checkpointer: SqliteSaver) -> CompiledStateGraph[State, Context]:
     graph.add_edge("verify", "select")
     graph.add_edge("review", END)
     return graph.compile(checkpointer=checkpointer)
-
-
-class Saver(SqliteSaver):
-    """The SqliteSaver, with the restart harness's crash points around the
-    save of each node's writes."""
-
-    def put_writes(
-        self,
-        config: RunnableConfig,
-        writes: Sequence[tuple[str, Any]],
-        task_id: str,
-        task_path: str = "",
-    ) -> None:
-        # A node's task path reads "~__pregel_pull, <node>".
-        node = task_path.rpartition(", ")[2]
-        crash.checkpoint("before", node)
-        super().put_writes(config, writes, task_id, task_path)
-        crash.checkpoint("after", node)
-
-
-@contextmanager
-def checkpointer(path: Path) -> Iterator[Saver]:
-    """A Saver whose serializer loads nothing but plain values: the state
-    holds no other type."""
-    with closing(sqlite3.connect(path, check_same_thread=False)) as connection:
-        serde = JsonPlusSerializer(allowed_msgpack_modules=None)
-        yield Saver(connection, serde=serde)
 
 
 def nickname_config(clone: Path) -> dict[str, object]:
@@ -277,13 +248,16 @@ def run(
     clone: Path,
     ledger: Path | None = None,
     planner: ScriptedPlanner | None = None,
+    checkpoints: str | None = None,
 ) -> State:
     """Start a thread for the nickname plan in `checkout` and run it until
     every step is verified or a step needs review.
 
     The plan is accepted in the ledger, keyed by the new thread's ID, before
-    the graph first runs. `workdir` keeps the verifier's configuration and the
-    checkpoints; the ledger is `ledger`, or found from the checkout.
+    the graph first runs. `workdir` keeps the verifier's configuration; the
+    checkpoints are in the PostgreSQL database at `checkpoints`, or else in a
+    SQLite file in `workdir`. The ledger is `ledger`, or found from the
+    checkout.
     """
     parcel_desk.verify(clone)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -301,7 +275,7 @@ def run(
         NICKNAME_PLAN,
     )
     context = Context(checkout, config, ledger, planner or ScriptedPlanner.load())
-    with checkpointer(workdir / "checkpoints.sqlite") as saver:
+    with connect(workdir, checkpoints) as saver:
         final = build(saver).invoke(
             initial(thread_id, accepted["plan_digest"], base),
             thread(thread_id),
@@ -318,6 +292,7 @@ def resume(
     ledger: Path | None = None,
     planner: ScriptedPlanner | None = None,
     report: Callable[[str], None] = lambda handoff: None,
+    checkpoints: str | None = None,
 ) -> tuple[str, State]:
     """The one way to resume a thread: from a fresh process, with the handoff
     as the session's only input.
@@ -337,7 +312,7 @@ def resume(
     status = call("status/v1", "status", *args)
     thread_id = status["thread_id"]
     context = Context(checkout, config, ledger, planner or ScriptedPlanner.load())
-    with checkpointer(workdir / "checkpoints.sqlite") as saver:
+    with connect(workdir, checkpoints) as saver:
         saved = saver.get_tuple(thread(thread_id))
         start: State | None = None
         if saved is None:
