@@ -141,3 +141,12 @@ def test_checkout_prints_its_base_commit(
     assert main(["checkout", str(destination), "--parcel-desk", str(pinned_clone)]) == 0
     head = git("rev-parse", "HEAD", cwd=destination).decode()
     assert capsys.readouterr().out == head
+
+
+def test_every_checkout_of_the_pin_has_the_same_base_commit(
+    pinned_clone: Path, tmp_path: Path
+) -> None:
+    first = parcel_desk.checkout(pinned_clone, tmp_path / "one")
+    second = parcel_desk.checkout(pinned_clone, tmp_path / "two")
+
+    assert first == second

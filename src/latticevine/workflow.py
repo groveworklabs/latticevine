@@ -11,7 +11,7 @@ node's checkpoint is durable before the next node's side effect.
 
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict, cast
@@ -32,6 +32,9 @@ from latticevine.verifier import call
 # Bump with any change a paused thread could not continue under, and keep
 # the state and node names compatible as LangGraph's guide asks.
 GRAPH_VERSION = 1
+# The versions whose threads this graph can continue: resume refuses any other.
+# tests/paused keeps a database of threads each listed version paused.
+RESUMABLE = frozenset({1})
 NICKNAME_PLAN = Path(__file__).parent / "plans" / "nickname.json"
 CHECKS = ("store-nickname", "return-nickname", "show-nickname")
 # The longest a check may run, and the verifier's call around it.
@@ -238,7 +241,9 @@ def workspace_digest(state: State, context: Context) -> str:
     return digest
 
 
-def build(checkpointer: BaseCheckpointSaver[str]) -> CompiledStateGraph[State, Context]:
+def _build(
+    checkpointer: BaseCheckpointSaver[str],
+) -> CompiledStateGraph[State, Context]:
     graph = StateGraph(State, context_schema=Context)
     graph.add_node("select", select)
     graph.add_node("propose", propose)
@@ -319,9 +324,11 @@ def run(
     ledger: Path | None = None,
     planner: ScriptedPlanner | None = None,
     checkpoints: str | None = None,
+    pause_before: Sequence[str] = (),
 ) -> State:
     """Start a thread for the nickname plan in `checkout` and run it until
-    every step is verified or a step needs review.
+    every step is verified or a step needs review. With `pause_before`, it
+    pauses before the first of those nodes instead, as tests/paused does.
 
     The plan is accepted in the ledger, keyed by the new thread's ID, before
     the graph first runs. `workdir` keeps the verifier's configuration; the
@@ -346,11 +353,12 @@ def run(
     )
     context = Context(checkout, config, ledger, planner or ScriptedPlanner.load())
     with connect(workdir, checkpoints) as saver:
-        final = build(saver).invoke(
+        final = _build(saver).invoke(
             initial(thread_id, accepted["plan_digest"], base),
             thread(thread_id),
             context=context,
             durability="sync",
+            interrupt_before=list(pause_before) or None,
         )
     return cast(State, final)
 
@@ -369,10 +377,10 @@ def resume(
 
     It renders the handoff first, read-only, and passes it to `report` before
     the thread acts, so nothing in the checkout changes before the graph's next
-    action. It then continues the checkout's thread
-    from its last checkpoint, or starts it if it died before its first, and
-    refuses a thread that another graph version wrote. Returns the handoff and
-    the state the run ended in.
+    action. It then continues the checkout's thread from its last checkpoint,
+    or starts it if it died before its first. It refuses a thread whose last
+    checkpoint a graph version outside `RESUMABLE` wrote, naming that version.
+    Returns the handoff and the state the run ended in.
     """
     config = workdir / "verifier.json"
     where: list[str | Path] = ["--ledger", ledger] if ledger else []
@@ -387,13 +395,13 @@ def resume(
         start: State | None = None
         if saved is None:
             start = initial(thread_id, status["plan_digest"], base)
-        elif saved.metadata.get("graph_version") != GRAPH_VERSION:
+        elif (written := saved.metadata.get("graph_version")) not in RESUMABLE:
             raise ResumeError(
-                f"thread {thread_id} was written by graph version "
-                f"{saved.metadata.get('graph_version')}, and this is version "
-                f"{GRAPH_VERSION}, which cannot continue it"
+                f"thread {thread_id} was written by graph version {written}, and "
+                f"this graph, version {GRAPH_VERSION}, can continue only versions "
+                f"{', '.join(map(str, sorted(RESUMABLE)))}"
             )
-        final = build(saver).invoke(
+        final = _build(saver).invoke(
             start, thread(thread_id), context=context, durability="sync"
         )
     return handoff, cast(State, final)

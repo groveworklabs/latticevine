@@ -77,7 +77,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 12. **Graph changes keep paused threads resumable.** [G6]
     - Keep graph state as plain JSON values, and change it only by add-then-remove.
     - Never rename or remove a node, or reorder interrupts, where a thread could be paused.
-    - Bump the graph version and its resumable set for any change older threads cannot continue.
+    - Bump the graph version and its resumable set (`GRAPH_VERSION` and `RESUMABLE` in `workflow.py`) for any change older threads cannot continue, and add the new version's paused threads with `tests/paused/make.py`. CI resumes every kept thread; a renamed node fails that test, though LangGraph itself raises no error.
     - Resume only through the one public resume function.
 
     Prevents a thread resumed under code that cannot read it.

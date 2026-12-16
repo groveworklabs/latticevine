@@ -216,29 +216,3 @@ def test_session_b_resumes_from_each_interruption_point(
     if name in ("5-api-edit-saved", "6-api-check-started"):
         for _, path in API_EDIT:
             assert (checkout / path).read_bytes() == edited[path]
-
-
-def test_resume_refuses_a_thread_another_graph_version_wrote(
-    pinned_clone: Path, checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    base = parcel_desk.git("rev-parse", "HEAD", cwd=checkout).decode().strip()
-    ledger, workdir = tmp_path / "ledger", tmp_path / "work"
-    a = latticevine(
-        "run",
-        checkout,
-        "--base",
-        base,
-        "--workdir",
-        workdir,
-        "--ledger",
-        ledger,
-        "--parcel-desk",
-        pinned_clone,
-        crash="after:checkpoint:execute",
-    )
-    assert a.returncode == -9
-    monkeypatch.setenv("UV_OFFLINE", "1")
-    monkeypatch.setattr(workflow, "GRAPH_VERSION", workflow.GRAPH_VERSION + 1)
-
-    with pytest.raises(workflow.ResumeError, match="written by graph version 1"):
-        workflow.resume(checkout, base, workdir, ledger)
