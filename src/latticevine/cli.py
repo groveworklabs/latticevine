@@ -109,10 +109,14 @@ def main(argv: list[str] | None = None) -> int:
             )
             return outcome(final)
         elif args.command == "resume":
-            handoff, final = workflow.resume(
-                args.checkout, args.base, args.workdir, args.ledger
+            # The report is out before the thread acts, even if it then dies.
+            _, final = workflow.resume(
+                args.checkout,
+                args.base,
+                args.workdir,
+                args.ledger,
+                report=lambda handoff: print(handoff, flush=True),
             )
-            print(handoff)
             return outcome(final)
         else:
             parser.print_help()

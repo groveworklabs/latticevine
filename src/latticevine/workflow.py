@@ -12,7 +12,7 @@ node's checkpoint is durable before the next node's side effect.
 import json
 import sqlite3
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -317,12 +317,14 @@ def resume(
     workdir: Path,
     ledger: Path | None = None,
     planner: ScriptedPlanner | None = None,
+    report: Callable[[str], None] = lambda handoff: None,
 ) -> tuple[str, State]:
     """The one way to resume a thread: from a fresh process, with the handoff
     as the session's only input.
 
-    It renders the handoff first, read-only, so nothing in the checkout changes
-    before the graph's next action. It then continues the checkout's thread
+    It renders the handoff first, read-only, and passes it to `report` before
+    the thread acts, so nothing in the checkout changes before the graph's next
+    action. It then continues the checkout's thread
     from its last checkpoint, or starts it if it died before its first, and
     refuses a thread that another graph version wrote. Returns the handoff and
     the state the run ended in.
@@ -331,6 +333,7 @@ def resume(
     where: list[str | Path] = ["--ledger", ledger] if ledger else []
     args: list[str | Path] = ["--config", config, "--base", base, *where, checkout]
     handoff: str = call("handoff/v1", "handoff", *args)["markdown"]
+    report(handoff)
     status = call("status/v1", "status", *args)
     thread_id = status["thread_id"]
     context = Context(checkout, config, ledger, planner or ScriptedPlanner.load())
