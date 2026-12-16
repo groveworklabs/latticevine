@@ -64,6 +64,27 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("LATTICEVINE_PARCEL_DESK_DIR") or None,
         help="the parcel-desk clone (default: $LATTICEVINE_PARCEL_DESK_DIR)",
     )
+    resume = commands.add_parser(
+        "resume",
+        help="print the handoff for CHECKOUT, then resume its thread from a fresh "
+        "process until every step is verified or one needs review; exits 3 for "
+        "review",
+    )
+    resume.add_argument("checkout", type=Path)
+    resume.add_argument("--base", required=True, help="the checkout's base commit")
+    resume.add_argument(
+        "--workdir",
+        type=Path,
+        required=True,
+        help="the run's directory, with the verifier's configuration and the "
+        "checkpoints",
+    )
+    resume.add_argument(
+        "--ledger",
+        type=Path,
+        help="the ledger's directory (default: the checkout's, under "
+        "$LATTICEVINE_LEDGER_DIR)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -86,14 +107,26 @@ def main(argv: list[str] | None = None) -> int:
             final = workflow.run(
                 args.checkout, args.base, args.workdir, args.parcel_desk, args.ledger
             )
-            print(f"thread {final['thread_id']}")
-            if final["review"] is not None:
-                print(f"review: {final['review']}")
-                return 3
-            print("every step is verified")
+            return outcome(final)
+        elif args.command == "resume":
+            handoff, final = workflow.resume(
+                args.checkout, args.base, args.workdir, args.ledger
+            )
+            print(handoff)
+            return outcome(final)
         else:
             parser.print_help()
-    except (VerifierError, parcel_desk.ParcelDeskError) as error:
+    except (VerifierError, parcel_desk.ParcelDeskError, workflow.ResumeError) as error:
         print(f"latticevine: {error}", file=sys.stderr)
         return 1
+    return 0
+
+
+def outcome(final: workflow.State) -> int:
+    """Print how a run ended: 0 when every step is verified, 3 for review."""
+    print(f"thread {final['thread_id']}")
+    if final["review"] is not None:
+        print(f"review: {final['review']}")
+        return 3
+    print("every step is verified")
     return 0

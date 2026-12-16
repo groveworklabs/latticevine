@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
+use crate::crash;
 use crate::messages::{Event, Problem, ProblemKind, Record};
 
 /// Each numbered migration, in order. `PRAGMA user_version` counts those
@@ -140,7 +141,7 @@ impl Ledger {
         };
         let applied = ledger.schema_version()?;
         for (number, migration) in MIGRATIONS.iter().enumerate().skip(applied) {
-            ledger.commit(|transaction| {
+            ledger.commit("migration", |transaction| {
                 transaction.execute_batch(migration)?;
                 transaction.pragma_update(None, "user_version", number as i64 + 1)
             })?;
@@ -193,16 +194,20 @@ impl Ledger {
     }
 
     /// The one way anything is written to the ledger: runs `write` in one
-    /// immediate transaction and commits it.
+    /// immediate transaction and commits it. `name` names the commit for the
+    /// restart harness's crash points.
     pub fn commit<T>(
         &mut self,
+        name: &str,
         write: impl FnOnce(&Transaction) -> rusqlite::Result<T>,
     ) -> Result<T, Problem> {
+        crash::point("before", name);
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = write(&transaction)?;
         transaction.commit()?;
+        crash::point("after", name);
         Ok(value)
     }
 
@@ -230,9 +235,10 @@ impl Ledger {
         .collect()
     }
 
-    /// Appends one event for a request.
+    /// Appends one event for a request, in a commit named `name`.
     pub fn append(
         &mut self,
+        name: &str,
         request_id: &str,
         request_digest: &str,
         record: &Record,
@@ -242,7 +248,7 @@ impl Ledger {
             .as_str()
             .expect("a record has a kind")
             .to_owned();
-        self.commit(|transaction| {
+        self.commit(name, |transaction| {
             transaction.execute(
                 "INSERT INTO events (request_id, request_digest, kind, body)
                  VALUES (?1, ?2, ?3, ?4)",
@@ -267,7 +273,9 @@ impl Ledger {
         {
             return Ok(recorded);
         }
-        self.append(request_id, request_digest, &record)?;
+        let body = serde_json::to_value(&record).expect("a record always serializes");
+        let kind = body["kind"].as_str().expect("a record has a kind");
+        self.append(kind, request_id, request_digest, &record)?;
         Ok(record)
     }
 
@@ -397,7 +405,7 @@ mod tests {
              SELECT request_id, request_digest, kind, body FROM events",
         ] {
             let error = ledger
-                .commit(|transaction| transaction.execute(statement, []))
+                .commit("test", |transaction| transaction.execute(statement, []))
                 .unwrap_err();
             assert_eq!(error.kind, ProblemKind::LedgerFailed);
             assert!(

@@ -35,6 +35,8 @@ You need [uv](https://docs.astral.sh/uv/) and [rustup](https://rustup.rs/); `rus
 
 `uv run latticevine checkout <destination> --parcel-desk .parcel-desk` makes an agent's checkout: `parcel-desk`'s `app/` at the pinned commit, as a new Git repository whose one commit is the base. It prints the base commit's ID. `latticevine clone-parcel-desk <directory>` makes or checks a clone for `LATTICEVINE_PARCEL_DESK_DIR`.
 
+`uv run latticevine run <checkout> --base <base> --workdir <directory> --parcel-desk .parcel-desk` drives the nickname plan through the workflow, with the scripted planner, until every step is verified or one needs review. `latticevine resume` with the same checkout, base and directory prints the handoff and resumes the thread from a fresh process. [docs/interruption-points.md](docs/interruption-points.md) shows how to stop a run at a chosen commit with `LATTICEVINE_CRASH`.
+
 **Moving the `parcel-desk` pin:** the tag and its commit are `TAG` and `COMMIT` in `src/latticevine/parcel_desk.py`, and nowhere else. Read `parcel-desk`'s `CHANGELOG.md`, change both together, and delete `.parcel-desk/` before `make setup` clones the new tag. Never pin a branch or an untagged commit.
 
 ---
