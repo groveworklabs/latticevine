@@ -33,8 +33,10 @@ format:
 
 # cargo test also fails if a committed schema differs from its regenerated one.
 # parcel-desk's own schema test runs against the pinned copy.
+# The tests run in parallel, one worker per core: most of their time is spent
+# waiting on the verifier, Git and the nickname checks.
 test:
-	uv run --locked pytest
+	uv run --locked pytest -n auto
 	uv run --locked python -m pytest $(PARCEL_DESK)/contract/tests
 	cargo test --locked
 

@@ -7,6 +7,7 @@ points around the save of each node's writes.
 """
 
 import sqlite3
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -27,6 +28,10 @@ from latticevine import crash
 # an instance of its class.
 OWN_TYPES: list[tuple[str, ...]] = []
 POSTGRES_MAJOR = 18
+# The advisory lock key under which setup creates LangGraph's tables, and how
+# long a worker waits for another's setup.
+SETUP_LOCK = 0x4C41_5454_4943_4556  # "LATTICEV"
+SETUP_WAIT = 60
 
 
 class CheckpointError(Exception):
@@ -92,5 +97,26 @@ def connect(
             )
         saver = PostgresCheckpoints(connection, serde=serializer())
         # Creates LangGraph's tables, once: on later runs it finds them done.
-        saver.setup()
+        # Workers opening a new database together would race to create them,
+        # so they take turns under an advisory lock. They wait by trying it
+        # again, not by blocking: setup's CREATE INDEX CONCURRENTLY waits for
+        # every open transaction, a blocked waiter's included.
+        deadline = time.monotonic() + SETUP_WAIT
+        while not _try_lock(connection):
+            if time.monotonic() > deadline:
+                raise CheckpointError(
+                    f"another worker held the checkpoint setup lock for {SETUP_WAIT}s"
+                )
+            time.sleep(0.05)
+        try:
+            saver.setup()
+        finally:
+            connection.execute("SELECT pg_advisory_unlock(%s)", (SETUP_LOCK,))
         yield saver
+
+
+def _try_lock(connection: psycopg.Connection[dict[str, Any]]) -> bool:
+    row = connection.execute(
+        "SELECT pg_try_advisory_lock(%s) AS locked", (SETUP_LOCK,)
+    ).fetchone()
+    return bool(row and row["locked"])
