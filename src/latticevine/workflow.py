@@ -14,7 +14,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast
 from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
@@ -36,6 +36,8 @@ NICKNAME_PLAN = Path(__file__).parent / "plans" / "nickname.json"
 CHECKS = ("store-nickname", "return-nickname", "show-nickname")
 # The longest a check may run, and the verifier's call around it.
 CHECK_TIMEOUT = 600
+# How many times in a row a failed check goes back to execution for a repair.
+MAX_REPAIRS = 2
 
 
 class Edit(TypedDict):
@@ -58,6 +60,12 @@ class State(TypedDict):
     request_id: str | None
     attempts: list[str]
     review: str | None
+    # Added after graph version 1's first threads, so optional when read.
+    # The edit select chose for propose.
+    planned: NotRequired[str | None]
+    # The retry counters: each step's check, as `<step>/<check>`, with the IDs
+    # of its consecutive failed attempts. A pass clears them.
+    failures: NotRequired[dict[str, list[str]]]
 
 
 @dataclass(frozen=True)
@@ -76,42 +84,102 @@ class Context:
 def select(
     state: State, runtime: Runtime[Context]
 ) -> Command[Literal["propose", "prepare", "review", "__end__"]]:
-    """Ask the verifier for the next eligible step and route to it."""
+    """Ask the verifier for the next eligible step, keep the retry counters
+    from its answer, and route."""
     context = runtime.context
     args: list[str | Path] = ["--config", context.config, "--base", state["base"]]
     args += [*context.ledger_args(), context.checkout]
     status = call("status/v1", "status", *args, timeout=CHECK_TIMEOUT)
+    failures = counted(state.get("failures") or {}, status)
     following = status.get("next")
     if following is None:
         # Every step is verified.
-        return Command(goto="__end__", update={"step": None, "check": None})
+        done = {"step": None, "check": None, "failures": failures}
+        return Command(goto="__end__", update=done)
     step, check = following["step"], following["check"]
-    [check_state] = [
-        each["state"]
+    [found] = [
+        each
         for planned in status["steps"]
         if planned["step"] == step
         for each in planned["checks"]
         if each["check"] == check
     ]
-    update = {"step": step, "check": check}
-    edit = context.planner.edit(step)
-    if edit is not None and edit not in state["applied"]:
-        return Command(goto="propose", update=update)
-    if check_state in ("missing", "stale", "interrupted"):
-        return Command(goto="prepare", update=update)
-    reason = (
-        f"check {check} for step {step} is {check_state}, and the planner has no "
-        "further edit for it"
-    )
-    return Command(goto="review", update=update | {"review": reason})
+    goto, update = route(state, context.planner, step, check, found, failures)
+    return Command(goto=goto, update={"step": step, "check": check} | update)
+
+
+def counted(
+    failures: dict[str, list[str]], status: dict[str, Any]
+) -> dict[str, list[str]]:
+    """The retry counters after a status: a failed check's latest attempt is
+    counted once, however often it is seen, and a verified check's count is
+    cleared. Other states leave a count as it was."""
+    failures = {key: list(attempts) for key, attempts in failures.items()}
+    for step in status["steps"]:
+        for check in step["checks"]:
+            key = f"{step['step']}/{check['check']}"
+            if check["state"] == "verified":
+                failures.pop(key, None)
+            elif check["state"] == "failed":
+                attempts = failures.setdefault(key, [])
+                if check["attempt_id"] not in attempts:
+                    attempts.append(check["attempt_id"])
+    return failures
+
+
+def route(
+    state: State,
+    planner: ScriptedPlanner,
+    step: str,
+    check: str,
+    found: dict[str, Any],
+    failures: dict[str, list[str]],
+) -> tuple[Literal["propose", "prepare", "review"], dict[str, object]]:
+    """Where a step goes from its check's state.
+
+    Only a pass moves the plan on, and the verifier alone says so; every other
+    answer stays within the graph's own limits. A step's first edit is made
+    before its check runs. A missing, stale or interrupted check runs again. A
+    failed one goes back to execution with a repair, at most `MAX_REPAIRS`
+    times in a row; then, or with no repair to make, it goes to review, as do
+    changed inputs, ambiguous outcomes and a check still running.
+    """
+    update: dict[str, object] = {"failures": failures}
+    named = f"check {check} for step {step}"
+
+    def review(reason: str) -> tuple[Literal["review"], dict[str, object]]:
+        return "review", update | {"review": reason}
+
+    first = planner.edit(step)
+    if first is not None and first not in state["applied"]:
+        return "propose", update | {"planned": first}
+    match found["state"]:
+        case "missing" | "stale" | "interrupted":
+            return "prepare", update
+        case "failed":
+            failed = len(failures.get(f"{step}/{check}", []))
+            if failed > MAX_REPAIRS:
+                return review(
+                    f"{named} failed {failed} times in a row: its {MAX_REPAIRS} "
+                    "repairs are exhausted"
+                )
+            repair = planner.repair(step, state["applied"])
+            if repair is None:
+                return review(f"{named} failed, and the planner has no repair for it")
+            return "propose", update | {"planned": repair}
+        case "inconclusive" if "inputs_changed" in found["reasons"]:
+            return review(f"{named} is inconclusive: its inputs changed while it ran")
+        case "inconclusive":
+            reasons = ", ".join(found["reasons"])
+            return review(f"{named} is inconclusive ({reasons}), an ambiguous outcome")
+        case other:
+            return review(f"{named} is {other}")
 
 
 def propose(state: State, runtime: Runtime[Context]) -> dict[str, Edit]:
-    """Record the planner's edit with the workspace digest it starts from."""
-    step = state["step"]
-    assert step is not None
-    name = runtime.context.planner.edit(step)
-    assert name is not None
+    """Record the edit select chose, with the workspace digest it starts from."""
+    step, name = state["step"], state.get("planned")
+    assert step is not None and name is not None
     digest = workspace_digest(state, runtime.context)
     return {"edit": {"step": step, "name": name, "expected_digest": digest}}
 
@@ -230,6 +298,8 @@ def initial(thread_id: str, plan_digest: str, base: str) -> State:
         "request_id": None,
         "attempts": [],
         "review": None,
+        "planned": None,
+        "failures": {},
     }
 
 

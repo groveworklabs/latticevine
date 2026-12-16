@@ -1,7 +1,9 @@
-"""The scripted planner: a fixed edit for each step, standing in for a model in
-demonstrations, CI and fault injection."""
+"""The scripted planner: a fixed edit for each step, and repairs for when its
+check fails, standing in for a model in demonstrations, CI and fault
+injection."""
 
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -39,8 +41,16 @@ class ScriptedPlanner:
         )
 
     def edit(self, step: str) -> str | None:
-        """The name of the step's edit, if it has one."""
+        """The name of the step's first edit, if it has one."""
         return step if step in self.edits else None
+
+    def repair(self, step: str, applied: Sequence[str]) -> str | None:
+        """The step's next repair not yet applied: its edits named
+        `<step>#<n>`, in the order the planner holds them."""
+        for name in self.edits:
+            if name.startswith(f"{step}#") and name not in applied:
+                return name
+        return None
 
     def apply(self, name: str, checkout: Path) -> None:
         """Apply an edit to the checkout: all of it, or, if any part does not

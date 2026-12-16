@@ -195,7 +195,7 @@ def test_a_crash_after_an_edit_routes_to_review_instead_of_applying_it_again(
     ] == ["plan_accepted"]
 
 
-def test_a_failing_check_with_no_further_edit_routes_to_review(
+def test_a_failing_check_with_no_repair_routes_to_review(
     pinned_clone: Path, checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("UV_OFFLINE", "1")
@@ -211,7 +211,7 @@ def test_a_failing_check_with_no_further_edit_routes_to_review(
     )
 
     assert final["review"] == (
-        "check store-nickname for step store-nickname is failed, and the planner "
-        "has no further edit for it"
+        "check store-nickname for step store-nickname failed, and the planner "
+        "has no repair for it"
     )
     assert len(final["attempts"]) == 1
