@@ -1,0 +1,20 @@
+{
+  "message": "plan/v1",
+  "steps": [
+    {
+      "id": "store-nickname",
+      "prerequisites": [],
+      "checks": ["store-nickname"]
+    },
+    {
+      "id": "return-nickname",
+      "prerequisites": ["store-nickname"],
+      "checks": ["return-nickname"]
+    },
+    {
+      "id": "show-nickname",
+      "prerequisites": ["return-nickname"],
+      "checks": ["show-nickname"]
+    }
+  ]
+}

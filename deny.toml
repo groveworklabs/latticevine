@@ -16,7 +16,8 @@ unsound = "all"
 yanked = "deny"
 
 [licenses]
-allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+# Zlib: foldhash, which petgraph needs through hashbrown.
+allow = ["Apache-2.0", "MIT", "Unicode-3.0", "Zlib"]
 
 [licenses.private]
 # The verifier itself is never published to a registry.

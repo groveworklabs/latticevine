@@ -3,7 +3,13 @@
 //! from its type here: run `make schemas`, never edit a schema by hand.
 
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+/// A step ID or a check's name: lowercase letters and digits, in words joined
+/// by single hyphens.
+pub const NAME_PATTERN: &str = "^[a-z0-9]+(-[a-z0-9]+)*$";
+/// A SHA-256 digest, as the shared contract writes every digest.
+pub const DIGEST_PATTERN: &str = "^sha256:[0-9a-f]{64}$";
 
 /// The verifier's version, so that the workflow can refuse a verifier
 /// other than the one it was released with.
@@ -27,6 +33,133 @@ impl VerifierVersion {
     }
 }
 
+/// A plan: the steps of one feature, each with its prerequisites and the
+/// named checks that verify it. Unknown fields are refused.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    /// The message marker.
+    #[schemars(extend("const" = Plan::MARKER))]
+    pub message: String,
+    /// The steps, in any order: the verifier orders them by their
+    /// prerequisites, and the order in the file changes neither that order nor
+    /// the plan's digest.
+    #[schemars(length(min = 1))]
+    pub steps: Vec<Step>,
+}
+
+impl Plan {
+    pub const MARKER: &str = "plan/v1";
+}
+
+/// One step of a plan.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    /// The step's stable ID, unique in the plan.
+    #[schemars(pattern(NAME_PATTERN))]
+    pub id: String,
+    /// The IDs of the steps that come before this one.
+    #[schemars(inner(pattern(NAME_PATTERN)))]
+    pub prerequisites: Vec<String>,
+    /// The acceptance checks: the names of verification commands in the
+    /// verifier's command registry, whose passing reports verify this step.
+    #[schemars(length(min = 1), inner(pattern(NAME_PATTERN)))]
+    pub checks: Vec<String>,
+}
+
+/// The reply to an accepted plan.
+#[derive(Serialize, JsonSchema)]
+pub struct PlanAccepted {
+    /// The message marker.
+    #[schemars(extend("const" = PlanAccepted::MARKER))]
+    message: &'static str,
+    /// The SHA-256 digest of the plan's canonical form: the same plan always
+    /// has the same digest, however its file is laid out.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub plan_digest: String,
+    /// Every step ID once, each after its prerequisites, in the order
+    /// petgraph's topological sort gives.
+    pub order: Vec<String>,
+}
+
+impl PlanAccepted {
+    pub const MARKER: &str = "plan_accepted/v1";
+
+    pub fn new(plan_digest: String, order: Vec<String>) -> Self {
+        Self {
+            message: Self::MARKER,
+            plan_digest,
+            order,
+        }
+    }
+}
+
+/// The reply to a request the verifier refused. Nothing was recorded.
+#[derive(Serialize, JsonSchema)]
+pub struct Refusal {
+    /// The message marker.
+    #[schemars(extend("const" = Refusal::MARKER))]
+    message: &'static str,
+    /// Every problem found, at least one.
+    #[schemars(length(min = 1))]
+    pub problems: Vec<Problem>,
+}
+
+impl Refusal {
+    pub const MARKER: &str = "refusal/v1";
+
+    pub fn new(problems: Vec<Problem>) -> Self {
+        Self {
+            message: Self::MARKER,
+            problems,
+        }
+    }
+}
+
+/// One reason for a refusal.
+#[derive(Debug, PartialEq, Serialize, JsonSchema)]
+pub struct Problem {
+    pub kind: ProblemKind,
+    /// The IDs of the steps involved, sorted; empty when no step is.
+    pub steps: Vec<String>,
+    /// The problem in words, for a person.
+    pub detail: String,
+}
+
+impl Problem {
+    pub fn new(kind: ProblemKind, steps: &[&str], detail: String) -> Self {
+        let mut steps: Vec<String> = steps.iter().map(|&step| step.to_owned()).collect();
+        steps.sort();
+        steps.dedup();
+        Self {
+            kind,
+            steps,
+            detail,
+        }
+    }
+}
+
+/// What kind of problem a refusal names.
+#[derive(Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemKind {
+    /// The input could not be read, was not JSON, or did not match its format.
+    Unreadable,
+    /// A plan with no steps.
+    NoSteps,
+    /// A step ID or check name that does not match the name pattern.
+    InvalidName,
+    /// Two steps with one ID.
+    DuplicateStep,
+    /// A step that names no check, so it could never be verified.
+    NoChecks,
+    /// A prerequisite that is no step of the plan.
+    UnknownPrerequisite,
+    /// Steps that are, directly or not, their own prerequisites.
+    Cycle,
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -36,7 +169,7 @@ mod tests {
 
     use schemars::schema_for;
 
-    use super::VerifierVersion;
+    use super::{Plan, PlanAccepted, Refusal, VerifierVersion};
 
     /// Regenerates each schema and fails if the committed file differs, or if
     /// a committed file belongs to no message. With `LATTICEVINE_WRITE_SCHEMAS`
@@ -47,7 +180,12 @@ mod tests {
         let write = env::var_os("LATTICEVINE_WRITE_SCHEMAS").is_some();
         let mut expected = BTreeSet::new();
         // Every message, each with its marker.
-        let messages = [(VerifierVersion::MARKER, schema_for!(VerifierVersion))];
+        let messages = [
+            (VerifierVersion::MARKER, schema_for!(VerifierVersion)),
+            (Plan::MARKER, schema_for!(Plan)),
+            (PlanAccepted::MARKER, schema_for!(PlanAccepted)),
+            (Refusal::MARKER, schema_for!(Refusal)),
+        ];
         for (marker, schema) in messages {
             // "verifier_version/v1" is kept as "verifier_version.v1.json".
             let name = format!("{}.json", marker.replace('/', "."));

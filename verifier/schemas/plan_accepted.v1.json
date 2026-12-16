@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PlanAccepted",
+  "description": "The reply to an accepted plan.",
+  "type": "object",
+  "properties": {
+    "message": {
+      "description": "The message marker.",
+      "type": "string",
+      "const": "plan_accepted/v1"
+    },
+    "order": {
+      "description": "Every step ID once, each after its prerequisites, in the order\npetgraph's topological sort gives.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "plan_digest": {
+      "description": "The SHA-256 digest of the plan's canonical form: the same plan always\nhas the same digest, however its file is laid out.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "message",
+    "plan_digest",
+    "order"
+  ]
+}
