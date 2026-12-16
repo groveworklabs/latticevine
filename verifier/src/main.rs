@@ -4,6 +4,7 @@
 //! request answers `refusal/v1` and exits with status 1.
 
 mod check;
+mod crash;
 mod git;
 mod inventory;
 mod ledger;

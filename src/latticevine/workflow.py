@@ -12,13 +12,14 @@ node's checkpoint is durable before the next node's side effect.
 import json
 import sqlite3
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 from uuid import uuid4
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
@@ -26,7 +27,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from latticevine import parcel_desk
+from latticevine import crash, parcel_desk
 from latticevine.planner import EditError, ScriptedPlanner
 from latticevine.verifier import call
 
@@ -119,10 +120,11 @@ def propose(state: State, runtime: Runtime[Context]) -> dict[str, Edit]:
 
 def execute(
     state: State, runtime: Runtime[Context]
-) -> Command[Literal["prepare", "review"]]:
+) -> Command[Literal["select", "review"]]:
     """Apply the edit only on the workspace it was proposed for. A rerun after
     a crash finds another workspace, and routes to review instead of applying
-    the edit twice."""
+    the edit twice. Then select again: an edit makes earlier evidence stale,
+    and those checks run before the edited step's own."""
     edit = state["edit"]
     assert edit is not None
     found = workspace_digest(state, runtime.context)
@@ -137,7 +139,7 @@ def execute(
     except EditError as error:
         return Command(goto="review", update={"review": str(error)})
     applied = [*state["applied"], edit["name"]]
-    return Command(goto="prepare", update={"edit": None, "applied": applied})
+    return Command(goto="select", update={"edit": None, "applied": applied})
 
 
 def prepare(state: State) -> dict[str, str]:
@@ -186,19 +188,38 @@ def build(checkpointer: SqliteSaver) -> CompiledStateGraph[State, Context]:
     return graph.compile(checkpointer=checkpointer)
 
 
+class Saver(SqliteSaver):
+    """The SqliteSaver, with the restart harness's crash points around the
+    save of each node's writes."""
+
+    def put_writes(
+        self,
+        config: RunnableConfig,
+        writes: Sequence[tuple[str, Any]],
+        task_id: str,
+        task_path: str = "",
+    ) -> None:
+        # A node's task path reads "~__pregel_pull, <node>".
+        node = task_path.rpartition(", ")[2]
+        crash.checkpoint("before", node)
+        super().put_writes(config, writes, task_id, task_path)
+        crash.checkpoint("after", node)
+
+
 @contextmanager
-def checkpointer(path: Path) -> Iterator[SqliteSaver]:
-    """A SqliteSaver whose serializer loads nothing but plain values: the
-    state holds no other type."""
+def checkpointer(path: Path) -> Iterator[Saver]:
+    """A Saver whose serializer loads nothing but plain values: the state
+    holds no other type."""
     with closing(sqlite3.connect(path, check_same_thread=False)) as connection:
         serde = JsonPlusSerializer(allowed_msgpack_modules=None)
-        yield SqliteSaver(connection, serde=serde)
+        yield Saver(connection, serde=serde)
 
 
 def nickname_config(clone: Path) -> dict[str, object]:
     """The verifier's configuration for the nickname plan's checks, run from
     the pinned parcel-desk clone."""
-    runner = clone / "fixtures" / "nickname" / "run_check.py"
+    # Absolute: each check runs from its own attempt directory.
+    runner = clone.resolve() / "fixtures" / "nickname" / "run_check.py"
     commands = {
         check: {
             "version": "1",
@@ -218,6 +239,34 @@ def nickname_config(clone: Path) -> dict[str, object]:
         "environment": ["PATH", "HOME", "UV_CACHE_DIR", "UV_OFFLINE"],
         "toolchain": [[sys.executable, "--version"], ["uv", "--version"]],
         "commands": commands,
+    }
+
+
+class ResumeError(Exception):
+    """A thread that this graph cannot continue."""
+
+
+def initial(thread_id: str, plan_digest: str, base: str) -> State:
+    return {
+        "graph_version": GRAPH_VERSION,
+        "thread_id": thread_id,
+        "plan_digest": plan_digest,
+        "base": base,
+        "step": None,
+        "check": None,
+        "edit": None,
+        "applied": [],
+        "request_id": None,
+        "attempts": [],
+        "review": None,
+    }
+
+
+def thread(thread_id: str) -> RunnableConfig:
+    """The run configuration of a thread, stamped with the graph's version."""
+    return {
+        "configurable": {"thread_id": thread_id},
+        "metadata": {"graph_version": GRAPH_VERSION},
     }
 
 
@@ -251,33 +300,52 @@ def run(
         *where,
         NICKNAME_PLAN,
     )
-    state: State = {
-        "graph_version": GRAPH_VERSION,
-        "thread_id": thread_id,
-        "plan_digest": accepted["plan_digest"],
-        "base": base,
-        "step": None,
-        "check": None,
-        "edit": None,
-        "applied": [],
-        "request_id": None,
-        "attempts": [],
-        "review": None,
-    }
-    context = Context(
-        checkout=checkout,
-        config=config,
-        ledger=ledger,
-        planner=planner or ScriptedPlanner.load(),
-    )
+    context = Context(checkout, config, ledger, planner or ScriptedPlanner.load())
     with checkpointer(workdir / "checkpoints.sqlite") as saver:
         final = build(saver).invoke(
-            state,
-            {
-                "configurable": {"thread_id": thread_id},
-                "metadata": {"graph_version": GRAPH_VERSION},
-            },
+            initial(thread_id, accepted["plan_digest"], base),
+            thread(thread_id),
             context=context,
             durability="sync",
         )
     return cast(State, final)
+
+
+def resume(
+    checkout: Path,
+    base: str,
+    workdir: Path,
+    ledger: Path | None = None,
+    planner: ScriptedPlanner | None = None,
+) -> tuple[str, State]:
+    """The one way to resume a thread: from a fresh process, with the handoff
+    as the session's only input.
+
+    It renders the handoff first, read-only, so nothing in the checkout changes
+    before the graph's next action. It then continues the checkout's thread
+    from its last checkpoint, or starts it if it died before its first, and
+    refuses a thread that another graph version wrote. Returns the handoff and
+    the state the run ended in.
+    """
+    config = workdir / "verifier.json"
+    where: list[str | Path] = ["--ledger", ledger] if ledger else []
+    args: list[str | Path] = ["--config", config, "--base", base, *where, checkout]
+    handoff: str = call("handoff/v1", "handoff", *args)["markdown"]
+    status = call("status/v1", "status", *args)
+    thread_id = status["thread_id"]
+    context = Context(checkout, config, ledger, planner or ScriptedPlanner.load())
+    with checkpointer(workdir / "checkpoints.sqlite") as saver:
+        saved = saver.get_tuple(thread(thread_id))
+        start: State | None = None
+        if saved is None:
+            start = initial(thread_id, status["plan_digest"], base)
+        elif saved.metadata.get("graph_version") != GRAPH_VERSION:
+            raise ResumeError(
+                f"thread {thread_id} was written by graph version "
+                f"{saved.metadata.get('graph_version')}, and this is version "
+                f"{GRAPH_VERSION}, which cannot continue it"
+            )
+        final = build(saver).invoke(
+            start, thread(thread_id), context=context, durability="sync"
+        )
+    return handoff, cast(State, final)

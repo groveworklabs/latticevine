@@ -119,6 +119,7 @@ pub fn run_check(
         key: before,
     };
     ledger.append(
+        &format!("check_started:{step}"),
         request_id,
         &request_digest,
         &Record::CheckStarted(started.clone()),
@@ -132,6 +133,7 @@ pub fn run_check(
     let finished = judge(command, &run, &attempt, &started, after)
         .map_err(|error| failed("read the attempt", error))?;
     ledger.append(
+        &format!("check_finished:{step}"),
         request_id,
         &request_digest,
         &Record::CheckFinished(finished.clone()),

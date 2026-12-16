@@ -8,6 +8,8 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+from latticevine import crash
+
 VERSION_MARKER = "verifier_version/v1"
 
 
@@ -90,6 +92,7 @@ def call(marker: str, *args: str | Path, timeout: float = 120) -> dict[str, Any]
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise VerifierError(f"{' '.join(command[:2])} failed: {error}") from error
+    crash.verifier_killed(done.returncode)
     try:
         reply = json.loads(done.stdout)
     except ValueError:

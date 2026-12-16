@@ -2,7 +2,7 @@
 
 Durable coding-agent workflows with verified handoffs: a LangGraph workflow that survives a killed worker, beside a Rust verifier that tells a claim from current evidence.
 
-> **Status:** pre-release. The product specification, stack decision and roadmap are written; `v0.1.0` is under way: the repository, dev environment and CI are in place (see [Contributing](CONTRIBUTING.md)), and none of the capabilities below is available yet.
+> **Status:** pre-release. The product specification, stack decision and roadmap are written; `v0.1.0` is under way: the verifier's ledger, checks, status and handoff work, and the first scripted demo interrupts a session and resumes it from the handoff (see [the interruption points](docs/interruption-points.md)). The rest of what follows is not available yet.
 
 ## Why Latticevine?
 
