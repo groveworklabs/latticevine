@@ -5,9 +5,11 @@
 //! Every call runs on a private Git directory outside the checkout, with the
 //! checkout as its work tree: a copy of the index, an object directory that
 //! reads the checkout's objects as alternates, and no configuration,
-//! attributes, excludes, hooks or refs. System and global configuration and
-//! `core.fsmonitor` are off, and no inherited `GIT_*` variable applies. A base
-//! is therefore named by its commit ID: no ref of the checkout's is read.
+//! attributes, excludes, hooks or refs. The copy of the index keeps no flag
+//! that lets Git skip a file's contents. System and global configuration and
+//! attribute files, and `core.fsmonitor`, are off, and no inherited `GIT_*`
+//! variable applies. A base is therefore named by its commit ID: no ref of the
+//! checkout's is read.
 
 use std::env;
 use std::fs;
@@ -92,6 +94,26 @@ impl Git {
                 fs::copy(entry.path(), git.private.join(name)).map_err(failed)?;
             }
         }
+        // Assume-unchanged and skip-worktree flags would let Git skip a file's
+        // contents: clear them, so the patch covers every file as it is on disk.
+        let listing = git.run(&["ls-files", "-z", "-v", "--cached"], None)?;
+        let flagged: Vec<u8> = listing
+            .split(|&byte| byte == 0)
+            .filter_map(|record| match record {
+                [b'h' | b's' | b'S', b' ', path @ ..] => Some([path, b"\0"].concat()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if !flagged.is_empty() {
+            // One flag a call: update-index applies only the first it is given.
+            for flag in ["--no-assume-unchanged", "--no-skip-worktree"] {
+                git.run(
+                    &["update-index", "-z", flag, "--stdin"],
+                    Some(flagged.clone()),
+                )?;
+            }
+        }
         Ok(git)
     }
 
@@ -144,6 +166,7 @@ fn run(
     command
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_LITERAL_PATHSPECS", "1");
     command
@@ -152,7 +175,12 @@ fn run(
         .env("GIT_INDEX_FILE", private.index)
         .env("GIT_OBJECT_DIRECTORY", private.objects)
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", private.alternates)
-        .args(["-c", "core.fsmonitor=false"])
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.attributesFile=/dev/null",
+        ])
         .args(args)
         .current_dir(cwd)
         .stdin(if stdin.is_some() {
