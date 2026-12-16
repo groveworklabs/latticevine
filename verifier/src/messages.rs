@@ -4,12 +4,22 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// A step ID or a check's name: lowercase letters and digits, in words joined
 /// by single hyphens.
 pub const NAME_PATTERN: &str = "^[a-z0-9]+(-[a-z0-9]+)*$";
 /// A SHA-256 digest, as the shared contract writes every digest.
 pub const DIGEST_PATTERN: &str = "^sha256:[0-9a-f]{64}$";
+
+/// The SHA-256 digest of bytes, written as `DIGEST_PATTERN` requires.
+pub fn digest(bytes: &[u8]) -> String {
+    let hex: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
 
 /// The verifier's version, so that the workflow can refuse a verifier
 /// other than the one it was released with.
@@ -140,6 +150,86 @@ impl Problem {
     }
 }
 
+/// The verifier's configuration. Unknown fields are refused.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VerifierConfig {
+    /// The message marker.
+    #[schemars(extend("const" = VerifierConfig::MARKER))]
+    pub message: String,
+    /// Patterns, in `.gitignore` syntax, for untracked files that are never
+    /// inputs, such as `.venv/`. Like `.gitignore`, they never hide a tracked file.
+    pub exclude: Vec<String>,
+}
+
+impl VerifierConfig {
+    pub const MARKER: &str = "verifier_config/v1";
+}
+
+/// A checkout's inventory: its eligible inputs, their digest, and the
+/// digest of its patch against the base commit.
+#[derive(Serialize, JsonSchema)]
+pub struct Inventory {
+    /// The message marker.
+    #[schemars(extend("const" = Inventory::MARKER))]
+    message: &'static str,
+    /// The base commit's full ID.
+    #[schemars(pattern("^[0-9a-f]{40}$"))]
+    pub base: String,
+    /// The SHA-256 digest of `files`: it changes when any eligible file is
+    /// added, removed, or changes its bytes or mode.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub workspace_digest: String,
+    /// The SHA-256 digest of the binary-safe patch from the base commit to the
+    /// eligible files on disk.
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub patch_digest: String,
+    /// The per-file manifest: every eligible file, sorted by path.
+    pub files: Vec<FileEntry>,
+}
+
+impl Inventory {
+    pub const MARKER: &str = "inventory/v1";
+
+    pub fn new(base: String, files: Vec<FileEntry>, patch_digest: String) -> Self {
+        let bytes = serde_json::to_vec(&files).expect("a manifest always serializes");
+        Self {
+            message: Self::MARKER,
+            base,
+            workspace_digest: digest(&bytes),
+            patch_digest,
+            files,
+        }
+    }
+}
+
+/// One eligible file.
+#[derive(Serialize, JsonSchema)]
+pub struct FileEntry {
+    /// The path from the checkout's root, with `/` between its parts.
+    pub path: String,
+    pub mode: FileMode,
+    /// The SHA-256 digest of the file's bytes, or of a link's target; absent
+    /// for a deleted file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(pattern(DIGEST_PATTERN))]
+    pub digest: Option<String>,
+}
+
+/// A file's kind, as Git records it.
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FileMode {
+    /// A regular file (Git's 100644).
+    Regular,
+    /// A file its owner can execute (Git's 100755).
+    Executable,
+    /// A symbolic link (Git's 120000).
+    Symlink,
+    /// A tracked file missing from the disk.
+    Deleted,
+}
+
 /// What kind of problem a refusal names.
 #[derive(Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +248,15 @@ pub enum ProblemKind {
     UnknownPrerequisite,
     /// Steps that are, directly or not, their own prerequisites.
     Cycle,
+    /// A path that is not the top of a Git checkout.
+    NotACheckout,
+    /// A base that names no commit in the checkout.
+    UnknownBase,
+    /// A file the inventory cannot count: a nested repository, a submodule or
+    /// a path that is not UTF-8.
+    UnsupportedFile,
+    /// A Git command failed or timed out.
+    GitFailed,
 }
 
 #[cfg(test)]
@@ -169,7 +268,7 @@ mod tests {
 
     use schemars::schema_for;
 
-    use super::{Plan, PlanAccepted, Refusal, VerifierVersion};
+    use super::{Inventory, Plan, PlanAccepted, Refusal, VerifierConfig, VerifierVersion};
 
     /// Regenerates each schema and fails if the committed file differs, or if
     /// a committed file belongs to no message. With `LATTICEVINE_WRITE_SCHEMAS`
@@ -185,6 +284,8 @@ mod tests {
             (Plan::MARKER, schema_for!(Plan)),
             (PlanAccepted::MARKER, schema_for!(PlanAccepted)),
             (Refusal::MARKER, schema_for!(Refusal)),
+            (VerifierConfig::MARKER, schema_for!(VerifierConfig)),
+            (Inventory::MARKER, schema_for!(Inventory)),
         ];
         for (marker, schema) in messages {
             // "verifier_version/v1" is kept as "verifier_version.v1.json".

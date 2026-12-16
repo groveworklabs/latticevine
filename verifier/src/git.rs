@@ -1,0 +1,194 @@
+//! Git, run so that it never writes to a checkout, its index or its `.git`.
+//!
+//! Every call uses a private copy of the index and a private object directory
+//! that reads the checkout's objects as alternates, both in a temporary
+//! directory outside the checkout. System and global configuration and
+//! `core.fsmonitor` are off, and no inherited `GIT_*` variable applies.
+
+use std::env;
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::messages::{Problem, ProblemKind};
+
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+pub struct Git {
+    /// The checkout's top directory, canonical.
+    pub checkout: PathBuf,
+    private: PathBuf,
+    objects: PathBuf,
+}
+
+impl Git {
+    /// Prepares private Git state for the checkout whose top is `checkout`,
+    /// which must hold its repository in a `.git` directory.
+    pub fn open(checkout: &Path) -> Result<Self, Problem> {
+        let checkout = checkout
+            .canonicalize()
+            .unwrap_or_else(|_| checkout.to_owned());
+        let repository = checkout.join(".git");
+        if !repository.is_dir() {
+            let detail = format!("{} has no .git directory", checkout.display());
+            return Err(Problem::new(ProblemKind::NotACheckout, &[], detail));
+        }
+        let index = repository.join("index");
+        let objects = repository.join("objects");
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let name = format!("latticevine-verifier-{}-{nanos}", std::process::id());
+        let private = env::temp_dir().join(name);
+        let failed = |error: std::io::Error| {
+            let detail = format!("cannot prepare a private index: {error}");
+            Problem::new(ProblemKind::GitFailed, &[], detail)
+        };
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&private)
+            .map_err(failed)?;
+        // From here, dropping `git` removes the private directory.
+        let git = Self {
+            checkout,
+            private,
+            objects,
+        };
+        let private = git.private.canonicalize().map_err(failed)?;
+        if private.starts_with(&git.checkout) {
+            let detail = format!(
+                "the temporary directory {} is inside the checkout",
+                private.display()
+            );
+            return Err(Problem::new(ProblemKind::GitFailed, &[], detail));
+        }
+        fs::create_dir(git.private.join("objects")).map_err(failed)?;
+        // A checkout with no index yet has nothing to copy: Git reads none as empty.
+        if index.exists() {
+            fs::copy(&index, git.private.join("index")).map_err(failed)?;
+        }
+        Ok(git)
+    }
+
+    /// Runs `git args` in the checkout on the private state, feeding it `stdin`.
+    pub fn run(&self, args: &[&str], stdin: Option<Vec<u8>>) -> Result<Vec<u8>, Problem> {
+        let private = Private {
+            index: self.private.join("index"),
+            objects: self.private.join("objects"),
+            alternates: &self.objects,
+        };
+        run(&self.checkout, private, args, stdin)
+    }
+}
+
+impl Drop for Git {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.private) {
+            eprintln!(
+                "latticevine-verifier: cannot remove {}: {error}",
+                self.private.display()
+            );
+        }
+    }
+}
+
+struct Private<'a> {
+    index: PathBuf,
+    objects: PathBuf,
+    alternates: &'a Path,
+}
+
+fn run(
+    cwd: &Path,
+    private: Private,
+    args: &[&str],
+    stdin: Option<Vec<u8>>,
+) -> Result<Vec<u8>, Problem> {
+    let failed = |detail: String| {
+        let detail = format!("git {} failed: {detail}", args.first().unwrap_or(&""));
+        Problem::new(ProblemKind::GitFailed, &[], detail)
+    };
+    let mut command = Command::new("git");
+    for (name, _) in env::vars_os() {
+        if name.as_bytes().starts_with(b"GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_LITERAL_PATHSPECS", "1");
+    command
+        .env("GIT_INDEX_FILE", private.index)
+        .env("GIT_OBJECT_DIRECTORY", private.objects)
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", private.alternates)
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .current_dir(cwd)
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    let mut child = command.spawn().map_err(|error| failed(error.to_string()))?;
+
+    let writer = child
+        .stdin
+        .take()
+        .zip(stdin)
+        .map(|(mut pipe, bytes)| thread::spawn(move || pipe.write_all(&bytes)));
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes).map(|_| bytes)
+        })
+    };
+    let stdout = read(Box::new(child.stdout.take().expect("stdout is piped")));
+    let stderr = read(Box::new(child.stderr.take().expect("stderr is piped")));
+
+    let deadline = Instant::now() + TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+            Ok(None) => {
+                // shortcut: kills git, not its process group; git starts no
+                // children for these commands. Checks (#7) need the group killed.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(failed(format!("timed out after {}s", TIMEOUT.as_secs())));
+            }
+            Err(error) => return Err(failed(error.to_string())),
+        }
+    };
+    let join = |handle: thread::JoinHandle<std::io::Result<Vec<u8>>>| {
+        handle
+            .join()
+            .expect("a pipe reader never panics")
+            .map_err(|e| failed(e.to_string()))
+    };
+    let out = join(stdout)?;
+    let err = join(stderr)?;
+    if !status.success() {
+        return Err(failed(String::from_utf8_lossy(&err).trim().to_owned()));
+    }
+    if let Some(writer) = writer {
+        writer
+            .join()
+            .expect("a pipe writer never panics")
+            .map_err(|e| failed(e.to_string()))?;
+    }
+    Ok(out)
+}

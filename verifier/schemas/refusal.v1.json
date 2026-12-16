@@ -85,6 +85,26 @@
           "description": "Steps that are, directly or not, their own prerequisites.",
           "type": "string",
           "const": "cycle"
+        },
+        {
+          "description": "A path that is not the top of a Git checkout.",
+          "type": "string",
+          "const": "not_a_checkout"
+        },
+        {
+          "description": "A base that names no commit in the checkout.",
+          "type": "string",
+          "const": "unknown_base"
+        },
+        {
+          "description": "A file the inventory cannot count: a nested repository, a submodule or\na path that is not UTF-8.",
+          "type": "string",
+          "const": "unsupported_file"
+        },
+        {
+          "description": "A Git command failed or timed out.",
+          "type": "string",
+          "const": "git_failed"
         }
       ]
     }

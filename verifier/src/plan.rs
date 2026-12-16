@@ -3,11 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::messages::{Plan, PlanAccepted, Problem, ProblemKind, digest};
 use petgraph::algo::{tarjan_scc, toposort};
 use petgraph::graph::DiGraph;
-use sha2::{Digest, Sha256};
-
-use crate::messages::{Plan, PlanAccepted, Problem, ProblemKind};
 
 /// Accepts a plan, or returns every problem found, each naming its steps.
 pub fn accept(plan: &Plan) -> Result<PlanAccepted, Vec<Problem>> {
@@ -103,11 +101,7 @@ pub fn accept(plan: &Plan) -> Result<PlanAccepted, Vec<Problem>> {
     };
 
     let bytes = serde_json::to_vec(&canonical).expect("a plan always serializes");
-    let hex: String = Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Ok(PlanAccepted::new(format!("sha256:{hex}"), order))
+    Ok(PlanAccepted::new(digest(&bytes), order))
 }
 
 /// Whether name matches `messages::NAME_PATTERN`.
