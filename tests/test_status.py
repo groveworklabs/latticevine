@@ -2,7 +2,11 @@
 checkout as they are now, why evidence is stale, the next check, the current
 edits and the latest note, as a claim. Neither writes anything."""
 
+import hashlib
+import io
+import os
 import subprocess
+import tarfile
 import time
 from pathlib import Path
 from typing import Any
@@ -399,5 +403,56 @@ def test_the_patch_depends_only_on_the_eligible_files_and_the_base(
             git("update-index", f"--{flag}", orders, cwd=checkout)
 
     assert patch(config, checkout, tmp_path / "flagged.patch") == (digest, plain)
+    edits = status(config, ledger, checkout)["edits"]
+    assert {"path": orders, "change": "modified"} in edits
+
+
+def applied(checkout: Path, patch: Path, to: Path) -> Path:
+    """The base's files, as `git archive` gives them, with `patch` applied."""
+    to.mkdir()
+    archive = git("archive", base(checkout), cwd=checkout)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(to, filter="data")
+    git("apply", str(patch), cwd=to)
+    return to
+
+
+@pytest.mark.parametrize("setting", ["index metadata", "ident", "line endings"])
+def test_the_patch_reproduces_the_files_the_checks_ran_on(
+    checkout: Path, ledger: Path, tmp_path: Path, setting: str
+) -> None:
+    config = configure(tmp_path, FAKES)
+    orders = "src/parcel_desk/orders.py"
+    edited = checkout / orders
+    if setting == "index metadata":
+        # The index names the base's blob with the edited file's metadata, so
+        # a Git that trusts the metadata never reads the edit.
+        pinned = git("rev-parse", f"HEAD:{orders}", cwd=checkout).decode().strip()
+        edited.write_bytes(edited.read_bytes() + b"# an edit to show\n")
+        past = time.time() - 3600
+        os.utime(edited, (past, past))
+        git("add", orders, cwd=checkout)
+        index_path = checkout / ".git" / "index"
+        index = bytearray(index_path.read_bytes())
+        added = git("rev-parse", f":{orders}", cwd=checkout).decode().strip()
+        at = index.find(bytes.fromhex(added))
+        index[at : at + 20] = bytes.fromhex(pinned)
+        index[-20:] = hashlib.sha1(bytes(index[:-20])).digest()
+        index_path.write_bytes(bytes(index))
+        assert git("diff", "HEAD", cwd=checkout) == b""  # the checkout's own Git
+    elif setting == "ident":
+        (checkout / ".gitattributes").write_text("*.py ident\n")
+        with edited.open("ab") as file:
+            file.write(b'VERSION = "$Id: what the checks ran on $"\n')
+    else:
+        (checkout / ".gitattributes").write_text("*.py text\n")
+        edited.write_bytes(edited.read_bytes().replace(b"\n", b"\r\n"))
+
+    patch(config, checkout, tmp_path / "change.patch")
+    copy = applied(checkout, tmp_path / "change.patch", tmp_path / "applied")
+
+    for path in (orders, ".gitattributes"):
+        if (checkout / path).exists():
+            assert (copy / path).read_bytes() == (checkout / path).read_bytes(), path
     edits = status(config, ledger, checkout)["edits"]
     assert {"path": orders, "change": "modified"} in edits
