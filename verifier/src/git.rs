@@ -5,15 +5,16 @@
 //! Every call runs on a private Git directory outside the checkout, with the
 //! checkout as its work tree: a copy of the index, an object directory that
 //! reads the checkout's objects as alternates, and no configuration,
-//! attributes, excludes, hooks or refs. The copy of the index keeps no flag
-//! that lets Git skip a file's contents. System and global configuration and
+//! attributes, excludes, hooks or refs. The index is rebuilt from the
+//! checkout's entries alone, with no file metadata or flags that would let Git
+//! skip reading a file, and no attributes in the checkout apply. System and global configuration and
 //! attribute files, and `core.fsmonitor`, are off, and no inherited `GIT_*`
 //! variable applies. `core.ignorecase` follows the checkout's file system. A base is therefore named by its commit ID: no ref of the
 //! checkout's is read.
 
 use std::env;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::process::CommandExt;
@@ -25,6 +26,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::messages::{Problem, ProblemKind};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// Git's empty tree, the source of attributes: none in the checkout apply, so
+/// the patch holds the eligible files' bytes as they are. Needs Git 2.40.
+const NO_ATTRIBUTES: &str = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 pub struct Git {
     /// The checkout's top directory, canonical.
@@ -99,25 +103,16 @@ impl Git {
                 fs::copy(entry.path(), git.private.join(name)).map_err(failed)?;
             }
         }
-        // Assume-unchanged and skip-worktree flags would let Git skip a file's
-        // contents: clear them, so the patch covers every file as it is on disk.
-        let listing = git.run(&["ls-files", "-z", "-v", "--cached"], None)?;
-        let flagged: Vec<u8> = listing
-            .split(|&byte| byte == 0)
-            .filter_map(|record| match record {
-                [b'h' | b's' | b'S', b' ', path @ ..] => Some([path, b"\0"].concat()),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        if !flagged.is_empty() {
-            // One flag a call: update-index applies only the first it is given.
-            for flag in ["--no-assume-unchanged", "--no-skip-worktree"] {
-                git.run(
-                    &["update-index", "-z", flag, "--stdin"],
-                    Some(flagged.clone()),
-                )?;
-            }
+        // Rebuild the index from its entries alone. Its file metadata would let
+        // Git skip reading a file, and its flags would let Git skip it: without
+        // them, the patch covers every tracked file's bytes as they are on disk.
+        let entries = git.run(&["ls-files", "-z", "--stage"], None)?;
+        match fs::remove_file(git.private.join("index")) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(error)),
+            _ => {}
+        }
+        if !entries.is_empty() {
+            git.run(&["update-index", "-z", "--index-info"], Some(entries))?;
         }
         Ok(git)
     }
@@ -195,6 +190,7 @@ fn run(
             "core.fsmonitor=false",
             "-c",
             "core.attributesFile=/dev/null",
+            NO_ATTRIBUTES,
         ])
         .args(if private.ignore_case {
             &["-c", "core.ignorecase=true"][..]

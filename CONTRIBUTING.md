@@ -19,7 +19,7 @@ Where GitHub offers rulesets to this repository, the `main` branch is protected 
 
 ## 2. Development Setup
 
-You need [uv](https://docs.astral.sh/uv/) and [rustup](https://rustup.rs/); `rust-toolchain.toml` pins the Rust toolchain, and uv provides Python. The repository is one uv workspace: the Python package `latticevine` at the root, and the Rust verifier `latticevine-verifier` in `verifier/`, built into a wheel with maturin.
+You need [uv](https://docs.astral.sh/uv/), [rustup](https://rustup.rs/) and Git 2.40 or later, whose `--attr-source` the verifier uses; `rust-toolchain.toml` pins the Rust toolchain, and uv provides Python. The repository is one uv workspace: the Python package `latticevine` at the root, and the Rust verifier `latticevine-verifier` in `verifier/`, built into a wheel with maturin.
 
 | Command | What it does |
 | :--- | :--- |
