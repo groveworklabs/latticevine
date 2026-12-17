@@ -182,6 +182,7 @@ def test_a_split_index_the_agents_git_wrote_is_read(
         ("{app}/pyproject.toml", True),  # absolute: an export would still point here
         ("../../outside.txt", True),  # relative, climbing out
         ("up/../outside.txt", True),  # climbing out through a link inside
+        ("{climb}{inside}/pyproject.toml", True),  # to the root, then back in
         ("../pyproject.toml", False),
         ("missing.txt", False),
     ],
@@ -195,7 +196,10 @@ def test_a_link_that_leaves_the_checkout_is_refused(
     notes = app / "notes"
     notes.mkdir()
     (notes / "up").symlink_to("..")
-    (notes / "link").symlink_to(target.format(outside=outside, app=app))
+    climb, inside = "../" * 64, str(app.resolve()).lstrip("/")
+    (notes / "link").symlink_to(
+        target.format(outside=outside, app=app, climb=climb, inside=inside)
+    )
     args: list[str | Path] = ["inventory", "--config", config, "--base", base, app]
 
     if refused:

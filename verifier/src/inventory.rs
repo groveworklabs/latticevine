@@ -225,7 +225,7 @@ fn entry(checkout: &Path, path: &str, export: Option<&Path>) -> Result<FileEntry
     };
     let (mode, bytes) = if metadata.is_symlink() {
         let target = fs::read_link(&full).map_err(|error| problem(format!("{path}: {error}")))?;
-        if !stays_inside(checkout, &full, &target) {
+        if !stays_inside(checkout, path, &full, &target) {
             let target = target.display();
             return Err(problem(format!(
                 "{path} links to {target}, outside the checkout"
@@ -262,16 +262,29 @@ fn entry(checkout: &Path, path: &str, export: Option<&Path>) -> Result<FileEntry
     })
 }
 
-/// Whether the link at `full` stays inside `checkout`, a real path. Only its
-/// target's text is an input, so what it reaches must be in the key too: a
-/// relative target, resolved through any links on the way, must land inside;
-/// an absolute one never counts, as an export would still point at it.
-fn stays_inside(checkout: &Path, full: &Path, target: &Path) -> bool {
+/// Whether the link at `path` (`full` in the checkout) stays inside
+/// `checkout`, a real path. Only its target's text is an input, so what it
+/// reaches must be in the key too. Read as text from the link's directory,
+/// the target must never climb above the checkout's top, since an export at
+/// another depth follows the same text; and resolved through any links on
+/// the way, it must land inside. An absolute target never counts.
+fn stays_inside(checkout: &Path, path: &str, full: &Path, target: &Path) -> bool {
     let Some(parent) = full.parent() else {
         return false;
     };
-    !target.is_absolute()
-        && crate::ledger::real(&parent.join(target)).is_ok_and(|real| real.starts_with(checkout))
+    let mut depth = Path::new(path).components().count().saturating_sub(1);
+    for part in target.components() {
+        match part {
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+            Component::ParentDir => match depth.checked_sub(1) {
+                Some(up) => depth = up,
+                None => return false,
+            },
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    crate::ledger::real(&parent.join(target)).is_ok_and(|real| real.starts_with(checkout))
 }
 
 /// Writes a file or link at `path` under `root`, making its directories, and
