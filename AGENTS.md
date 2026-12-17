@@ -72,7 +72,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
     - Every Git command runs on a private Git directory outside the checkout (`GIT_DIR`), with the checkout as its work tree (`GIT_WORK_TREE`).
     - In it, `GIT_INDEX_FILE` points at a private index rebuilt from the checkout's index entries alone, with no file metadata or flags that would let Git skip reading a file, and `GIT_OBJECT_DIRECTORY` at a private object directory that reads the checkout's objects as alternates. A private index alone is not enough: `git add --intent-to-add` writes the empty blob into `.git/objects`.
     - Nothing else in the checkout's `.git` reaches Git: no configuration, attributes, excludes, hooks or refs. No attributes apply at all: system and global attribute files are off, and in-tree ones are replaced by the empty tree's (`--attr-source`, Git 2.40 or later). System and global configuration and `core.fsmonitor` are off too. The verifier sets `core.ignorecase` itself, from whether the checkout's file system ignores case, as `git init` finds it. A base is therefore given as a commit ID.
-    - Diffs use `--binary --full-index --no-renames --no-ext-diff --no-textconv`.
+    - Diffs use `--binary --full-index --no-renames --no-ext-diff --no-textconv`. Before any diff, every object the base commit reaches is checked against its ID, since Git does not re-hash the checkout's store when it reads it.
     - Status, the handoff and the evidence bundle write no ledger event.
 
     Prevents resume or inspection from changing the checkout, and the checkout's `.git` from changing the patch or naming a command for inspection to run. `git diff` rewrites the index even with `--no-optional-locks`.

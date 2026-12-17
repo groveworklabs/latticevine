@@ -806,6 +806,9 @@ pub enum ProblemKind {
     NotACheckout,
     /// A base that names no commit in the checkout.
     UnknownBase,
+    /// An object the base commit reaches that is missing from the checkout's
+    /// object store, or whose content does not match its ID.
+    CorruptObject,
     /// A file the inventory cannot count: a nested repository, a submodule, a
     /// path that is not UTF-8, or a link that is absolute or leaves the
     /// checkout.

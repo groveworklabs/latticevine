@@ -97,6 +97,11 @@
           "const": "unknown_base"
         },
         {
+          "description": "An object the base commit reaches that is missing from the checkout's\nobject store, or whose content does not match its ID.",
+          "type": "string",
+          "const": "corrupt_object"
+        },
+        {
           "description": "A file the inventory cannot count: a nested repository, a submodule, a\npath that is not UTF-8, or a link that is absolute or leaves the\ncheckout.",
           "type": "string",
           "const": "unsupported_file"

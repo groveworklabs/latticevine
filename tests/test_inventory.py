@@ -2,6 +2,7 @@
 
 import json
 import os
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -214,3 +215,30 @@ def test_a_link_that_leaves_the_checkout_is_refused(
         assert status == 0
         [link] = [entry for entry in reply["files"] if entry["path"] == "notes/link"]
         assert link["mode"] == "symlink"
+
+
+def test_a_rewritten_object_in_the_base_is_refused(
+    checkout: tuple[Path, str], config: Path, ledger: Path
+) -> None:
+    app, base = checkout
+    zones = "src/parcel_desk/zones.py"
+    edited = (app / zones).read_bytes() + b"# an edit to show\n"
+    (app / zones).write_bytes(edited)
+    # The base's object for the file now holds the edited bytes, under the
+    # base's ID: a Git that trusts its store sees no change to show.
+    oid = git("rev-parse", f"{base}:{zones}", cwd=app).decode().strip()
+    loose = app / ".git" / "objects" / oid[:2] / oid[2:]
+    loose.chmod(0o644)
+    loose.write_bytes(zlib.compress(b"blob %d\0" % len(edited) + edited))
+
+    for command in ("inventory", "status"):
+        args: list[str | Path] = ["--config", config, "--base", base]
+        if command == "status":
+            args += ["--ledger", ledger]
+        status, reply = verifier("refusal/v1", command, *args, app)
+        assert (status, [p["kind"] for p in reply["problems"]]) == (
+            1,
+            ["corrupt_object"],
+        )
+        assert oid in reply["problems"][0]["detail"]
+        assert zones in reply["problems"][0]["detail"]
