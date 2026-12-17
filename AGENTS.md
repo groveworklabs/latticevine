@@ -55,7 +55,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 6. **Eligible inputs are defined inside the checkout.** [G3]
    - Count tracked files and untracked files that no in-tree `.gitignore` excludes, less the configured exclusion list. Never use `--exclude-standard`, `.git/info/exclude` or a user's global excludes.
    - A check runs only on these files: the verifier exports them into the attempt directory as it digests them, and `{checkout}` names that copy. A file an in-tree `.gitignore` hides is not an input, and no check sees it.
-   - A link counts by its target's text, so it is refused unless its target is relative and stays inside the checkout.
+   - A link counts by its target's text, so it is refused unless its target is relative and stays inside the checkout, both read as text from the link's directory and once resolved.
    - Scoped reuse works only through a declared dependency map and is off by default.
 
    Prevents a file hidden from the inventory, a check using a file outside its key, and two users getting different digests for the same files.
