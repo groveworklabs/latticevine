@@ -62,12 +62,15 @@ def test_a_rejection_is_final_whatever_patch_it_named(store: Path) -> None:
     preview.record_decision(store, operation, PATCH, "approve", "Ada")
     preview.record_decision(store, operation, OTHER, "reject", "Bo")
 
-    refused = publish(store, operation, Verifier())
-
-    assert refused == preview.Refused(
-        f"operation {operation} was rejected: a rejection is final"
-    )
-    assert preview.listing(store)["previews"] == []
+    # Repeating the rejected operation writes nothing either.
+    for _ in range(3):
+        refused = publish(store, operation, Verifier())
+        assert refused == preview.Refused(
+            f"operation {operation} was rejected: a rejection is final"
+        )
+        assert preview.listing(store)["previews"] == []
+    outcomes = [d["outcome"] for d in preview.deliveries(store, operation)]
+    assert outcomes == ["refused"] * 3
 
 
 @pytest.mark.parametrize(

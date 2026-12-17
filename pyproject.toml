@@ -1,6 +1,6 @@
 [project]
 name = "latticevine"
-version = "0.1.0"
+version = "0.2.0"
 description = "Durable coding-agent workflows with verified handoffs."
 readme = "README.md"
 license = "MIT"
@@ -10,7 +10,7 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.3,<3.4",
     "langgraph-checkpoint-sqlite>=3.2.0,<3.3",
     # Released together from one tag: latticevine needs exactly its own version.
-    "latticevine-verifier==0.1.0",
+    "latticevine-verifier==0.2.0",
     "psycopg[binary]>=3.3,<3.4",
     "pydantic>=2.14,<3",
 ]
