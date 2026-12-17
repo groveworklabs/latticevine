@@ -6,13 +6,15 @@
 //! `.git/info/exclude` and a user's global excludes never apply. A check runs
 //! on an export of exactly these files, so no other file reaches it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Component, Path};
+
+use sha1::{Digest, Sha1};
 
 use crate::git::Git;
 use crate::messages::{
@@ -91,7 +93,70 @@ pub fn resolve(git: &Git, base: &str) -> Result<String, Vec<Problem>> {
             );
             vec![Problem::new(ProblemKind::UnknownBase, &[], detail)]
         })?;
-    Ok(String::from_utf8_lossy(resolved.trim_ascii_end()).into_owned())
+    let full = String::from_utf8_lossy(resolved.trim_ascii_end()).into_owned();
+    check_objects(git, &full)?;
+    Ok(full)
+}
+
+/// Checks every object the base commit reaches (the commit, its trees and
+/// their files) against its ID. Git reads the checkout's object store without
+/// re-hashing it, so a rewritten object could otherwise hide a change from the
+/// patch and the edits.
+fn check_objects(git: &Git, base: &str) -> Result<(), Vec<Problem>> {
+    let tree = git.run(&["rev-parse", &format!("{base}^{{tree}}")], None)?;
+    let tree = String::from_utf8_lossy(tree.trim_ascii_end()).into_owned();
+    let mut objects = BTreeMap::from([
+        (base.to_owned(), "the base commit".to_owned()),
+        (tree, "the base's top tree".to_owned()),
+    ]);
+    let listing = git.run(&["ls-tree", "-r", "-t", "-z", "--full-tree", base], None)?;
+    for record in listing.split(|&byte| byte == 0) {
+        // `<mode> <type> <id>\t<path>`; a submodule's commit is in another store.
+        let Some(tab) = record.iter().position(|&byte| byte == b'\t') else {
+            continue;
+        };
+        let fields: Vec<&[u8]> = record[..tab].split(|&byte| byte == b' ').collect();
+        if let [_, b"blob" | b"tree", id] = fields[..] {
+            let path = String::from_utf8_lossy(&record[tab + 1..]);
+            let id = String::from_utf8_lossy(id).into_owned();
+            objects.entry(id).or_insert(format!("the base's {path}"));
+        }
+    }
+    let request: String = objects.keys().map(|id| format!("{id}\n")).collect();
+    let batch = git.run(&["cat-file", "--batch"], Some(request.into_bytes()))?;
+    let mut rest = &batch[..];
+    for (id, what) in &objects {
+        let corrupt = |state: &str| {
+            let detail = format!("{what}: object {id} {state} in the checkout's object store");
+            vec![Problem::new(ProblemKind::CorruptObject, &[], detail)]
+        };
+        // `<id> <type> <size>\n<content>\n`, or `<id> missing\n`.
+        let end = rest
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .ok_or_else(|| corrupt("is missing"))?;
+        let header = String::from_utf8_lossy(&rest[..end]).into_owned();
+        rest = &rest[end + 1..];
+        let mut fields = header.split(' ').skip(1);
+        let (Some(kind), Some(size)) = (fields.next(), fields.next()) else {
+            return Err(corrupt("is missing"));
+        };
+        let size: usize = size.parse().map_err(|_| corrupt("is unreadable"))?;
+        let content = rest.get(..size).ok_or_else(|| corrupt("is unreadable"))?;
+        rest = rest.get(size + 1..).unwrap_or_default();
+        let mut hasher = Sha1::new();
+        hasher.update(format!("{kind} {size}\0").as_bytes());
+        hasher.update(content);
+        let actual: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        if actual != *id {
+            return Err(corrupt("does not match its ID"));
+        }
+    }
+    Ok(())
 }
 
 /// Adds the untracked eligible files to the private index as intent-to-add,
